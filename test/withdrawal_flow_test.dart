@@ -168,6 +168,36 @@ void main() {
     );
   });
 
+  testWidgets(
+    'a 401 on retry after server already accepted withdrawal still completes',
+    (tester) async {
+      await http.runWithClient(
+        () async {
+          final service = await _pumpWithdrawal(tester);
+          await _confirmWithdrawal(tester);
+          await tester.pumpAndSettle();
+
+          expect(service().calls, ['unlink', 'clear']);
+          expect(find.text('홈 화면'), findsOneWidget);
+          expect(find.textContaining('회원 탈퇴 요청이 접수됐어요'), findsOneWidget);
+        },
+        () => MockClient((request) async {
+          if (request.method == 'DELETE') {
+            return http.Response('', 401);
+          }
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'requestId': request.headers['x-withdrawal-request-id'],
+              'state': 'PENDING',
+            }),
+            200,
+          );
+        }),
+      );
+    },
+  );
+
   testWidgets('a timed-out withdrawal the server never started can retry', (
     tester,
   ) async {

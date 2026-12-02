@@ -144,13 +144,19 @@ public class PublicDataService {
     }
 
     Mono<Boolean> saveToFirestore(StoreDto storeDto) {
-        // 💡 문서 ID를 "업소명_시도_시군구" 형태로 만들어 중복 덮어쓰기 방지
-        String safeName = storeDto.getStoreName() != null ? storeDto.getStoreName().replace("/", "-").replace(".", "").trim() : "Unknown";
-        String city = storeDto.getCityProvince() != null ? storeDto.getCityProvince().trim() : "";
-        String district = storeDto.getCityDistrict() != null ? storeDto.getCityDistrict().trim() : "";
-        
-        String docId = String.format("%s_%s_%s", safeName, city, district).replaceAll("\\s+", "_");
-        if (docId.startsWith("Unknown_")) docId = docId + "_" + System.currentTimeMillis();
+        // 주소·전화번호까지 반영한 해시 식별자를 사용해 같은 시군구의 동명 매장 덮어쓰기를 방지합니다.
+        String effectiveAddress = storeDto.getAddress();
+        if (effectiveAddress == null || effectiveAddress.isBlank()) {
+            String city = storeDto.getCityProvince() == null ? "" : storeDto.getCityProvince().trim();
+            String district = storeDto.getCityDistrict() == null ? "" : storeDto.getCityDistrict().trim();
+            effectiveAddress = (city + " " + district).trim();
+        }
+        String docId = (storeDto.getStoreName() == null || storeDto.getStoreName().isBlank())
+                ? "store_unknown_" + System.currentTimeMillis()
+                : FirebaseService.stableStoreId(
+                        storeDto.getStoreName(),
+                        effectiveAddress,
+                        storeDto.getPhoneNumber());
 
         final String finalDocId = docId;
         return Mono.fromCallable(() -> {

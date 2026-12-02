@@ -45,6 +45,26 @@ class ReceiptOcrServiceTest {
     }
 
     @Test
+    void rejectsSingleGenericDistrictOrCategoryTokenMatchAndPrefersTransactionDateOverPromoLine() {
+        ReceiptOcrService.Result genericOnly = service.analyzeText(
+                "강남 할머니국수\n거래일시: 2026-10-16\n합계 4,000원",
+                "강남 김밥",
+                4_000L,
+                LocalDate.of(2026, 10, 16));
+        assertThat(genericOnly.storeMatch()).isFalse();
+        assertThat(genericOnly.shouldAutoApprove()).isFalse();
+
+        ReceiptOcrService.Result oldReceiptWithCurrentPromo = service.analyzeText(
+                "왕비집 시청무교점\n거래일시: 2026-08-01\n이벤트 안내: 2026-10-16 증정 행사\n합계 8,000원",
+                "왕비집 시청무교점",
+                8_000L,
+                LocalDate.of(2026, 10, 16));
+        assertThat(oldReceiptWithCurrentPromo.detectedDate()).isEqualTo("2026-08-01");
+        assertThat(oldReceiptWithCurrentPromo.receiptDatePlausible()).isFalse();
+        assertThat(oldReceiptWithCurrentPromo.shouldAutoApprove()).isFalse();
+    }
+
+    @Test
     void rejectsAutoApprovalWhenSubmittedMenuDoesNotMatchReceiptText() {
         ReceiptOcrService.Result mismatch = service.analyzeText(
                 "캠퍼스분식\n2026-10-14\n김밥 4,000원\n합계 4,000원",

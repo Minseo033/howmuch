@@ -234,7 +234,7 @@ class _WithdrawalScreenState extends ConsumerState<WithdrawalScreen> {
       'X-Withdrawal-Request-Id': _withdrawalRequestId!,
     };
     var status = _WithdrawalStatus.unknown;
-    var sessionExpired = false;
+    var sawUnauthorized = false;
     try {
       // Keep the receipt available even when this request revokes the session.
       final response = await http
@@ -242,23 +242,20 @@ class _WithdrawalScreenState extends ConsumerState<WithdrawalScreen> {
           .timeout(withdrawalRequestTimeout);
 
       if (response.statusCode == 401) {
-        sessionExpired = true;
-        await ApiClient.handleResponseStatus(
-          response.statusCode,
-          requestHeaders: requestHeaders,
-        );
+        sawUnauthorized = true;
       } else {
         status = _readStatus(response);
       }
     } catch (_) {
       // A timeout is never proof that withdrawal started.
     }
-    if (sessionExpired) {
-      if (mounted) setState(() => _isWithdrawing = false);
-      return;
-    }
     if (status == _WithdrawalStatus.unknown) {
       status = await _checkStatusAfterTimeout();
+    }
+    if (sawUnauthorized && status == _WithdrawalStatus.notStarted) {
+      await ApiClient.handleResponseStatus(401, requestHeaders: requestHeaders);
+      if (mounted) setState(() => _isWithdrawing = false);
+      return;
     }
     if (status != _WithdrawalStatus.completed &&
         status != _WithdrawalStatus.pending) {

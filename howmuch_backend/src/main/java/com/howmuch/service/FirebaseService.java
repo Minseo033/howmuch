@@ -3357,7 +3357,7 @@ public class FirebaseService {
      * 매장명만으로는 동명이점이 충돌할 수 있으므로 주소·전화번호를 함께 해시한 식별자입니다.
      * 기존 데이터의 storeId(매장명)는 호환을 위해 조회 시 계속 지원합니다.
      */
-    private String stableStoreId(String storeName, String address, String phoneNumber) {
+    static String stableStoreId(String storeName, String address, String phoneNumber) {
         String canonical = String.join("|",
                 normalizeStoreIdentityPart(storeName),
                 normalizeStoreIdentityPart(address),
@@ -3371,7 +3371,7 @@ public class FirebaseService {
         }
     }
 
-    private String normalizeStoreIdentityPart(String value) {
+    private static String normalizeStoreIdentityPart(String value) {
         return value == null ? "" : IDENTITY_WHITESPACE.matcher(value.trim()).replaceAll(" ").toLowerCase();
     }
 
@@ -5460,12 +5460,58 @@ public class FirebaseService {
         if (broadcasts == null) return now;
         DocumentReference ref = broadcasts.document(requestId);
         if (ref == null) return now;
+        var txFuture = db.runTransaction(transaction -> {
+            DocumentSnapshot existing = transaction.get(ref).get();
+            if (existing != null && existing.exists()) {
+                if (Boolean.TRUE.equals(existing.getBoolean("recalled"))) {
+                    throw new IllegalStateException("이미 회수된 발송 요청입니다. 새 내용으로 다시 발송해주세요.");
+                }
+                String existingType = existing.getString("type");
+                String existingTitle = existing.getString("title");
+                String existingBody = existing.getString("body");
+                if ((existingType != null && !java.util.Objects.equals(existingType, type))
+                        || (existingTitle != null && !java.util.Objects.equals(existingTitle, title))
+                        || (existingBody != null && !java.util.Objects.equals(existingBody, body))) {
+                    throw new IllegalStateException("이미 다른 내용으로 사용된 요청 ID입니다. 새 요청으로 다시 시도해주세요.");
+                }
+                String existingCreatedAt = existing.getString("createdAt");
+                if (existingCreatedAt != null && !existingCreatedAt.isBlank()) {
+                    return existingCreatedAt;
+                }
+            }
+            Map<String, Object> meta = new HashMap<>();
+            meta.put("requestId", requestId);
+            meta.put("createdAt", now);
+            meta.put("type", type);
+            meta.put("title", title);
+            meta.put("body", body);
+            meta.put("recalled", false);
+            transaction.set(ref, meta);
+            return now;
+        });
+        if (txFuture != null) {
+            try {
+                return txFuture.get();
+            } catch (ExecutionException ex) {
+                if (ex.getCause() instanceof IllegalStateException ise) throw ise;
+                if (ex.getCause() instanceof Exception cause) throw cause;
+                throw ex;
+            }
+        }
         var snapFuture = ref.get();
         if (snapFuture != null) {
             DocumentSnapshot existing = snapFuture.get();
             if (existing != null && existing.exists()) {
                 if (Boolean.TRUE.equals(existing.getBoolean("recalled"))) {
                     throw new IllegalStateException("이미 회수된 발송 요청입니다. 새 내용으로 다시 발송해주세요.");
+                }
+                String existingType = existing.getString("type");
+                String existingTitle = existing.getString("title");
+                String existingBody = existing.getString("body");
+                if ((existingType != null && !java.util.Objects.equals(existingType, type))
+                        || (existingTitle != null && !java.util.Objects.equals(existingTitle, title))
+                        || (existingBody != null && !java.util.Objects.equals(existingBody, body))) {
+                    throw new IllegalStateException("이미 다른 내용으로 사용된 요청 ID입니다. 새 요청으로 다시 시도해주세요.");
                 }
                 String existingCreatedAt = existing.getString("createdAt");
                 if (existingCreatedAt != null && !existingCreatedAt.isBlank()) {
