@@ -345,11 +345,20 @@ class _InquiryScreenState extends ConsumerState<InquiryScreen> {
       final unconfirmed = _unconfirmedAttempt;
       if (unconfirmed != null &&
           unconfirmed.title == title &&
-          unconfirmed.content == content &&
-          await _wasStored(title, content)) {
+          unconfirmed.content == content) {
+        final stored = await _wasStored(title, content);
         if (!mounted) return;
-        _finishSubmitted(messenger);
-        return;
+        if (stored == true) {
+          _finishSubmitted(messenger);
+          return;
+        }
+        if (stored == null) {
+          _showFormNotice(
+            messenger,
+            '이전 문의 접수 여부를 확인하지 못했어요. 내 문의 내역을 먼저 확인한 뒤 다시 시도해주세요.',
+          );
+          return;
+        }
       }
       if (_attachments.isNotEmpty && _uploadedUrls.isEmpty) {
         _uploadedUrls = await reportService.uploadReportImages(_attachments);
@@ -407,7 +416,7 @@ class _InquiryScreenState extends ConsumerState<InquiryScreen> {
       );
   }
 
-  Future<bool> _wasStored(String title, String content) async {
+  Future<bool?> _wasStored(String title, String content) async {
     try {
       final mine = await ref.read(inquiryServiceProvider).getMyInquiries();
       return mine.any(
@@ -415,7 +424,7 @@ class _InquiryScreenState extends ConsumerState<InquiryScreen> {
             inquiry.title.trim() == title && inquiry.content.trim() == content,
       );
     } catch (_) {
-      return false;
+      return null;
     }
   }
 

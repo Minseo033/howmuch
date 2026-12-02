@@ -267,12 +267,18 @@ class KakaoLoginService {
       }
 
       return const KakaoLoginResult(KakaoLoginStatus.success);
-    } catch (_) {
+    } catch (error) {
       debugPrint('카카오 로그인 처리 중 오류가 발생했습니다.');
       if (backendSessionEstablished) {
         await clearLocalSession(unregisterDevice: false);
       }
       if (_navigateAfterLogin) _ref.read(appRouterProvider).go(AppRoutes.login);
+      if (_isPopupBlocked(error)) {
+        return const KakaoLoginResult(
+          KakaoLoginStatus.failed,
+          '브라우저가 카카오 로그인 창을 막았어요. 팝업을 허용한 뒤 다시 시도해주세요.',
+        );
+      }
       return const KakaoLoginResult(
         KakaoLoginStatus.failed,
         '로그인 중 통신 오류가 발생했습니다. 잠시 후 다시 시도해주세요.',

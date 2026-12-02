@@ -1520,16 +1520,24 @@ public class FirebaseService {
                 if (transaction.get(visitRef).get().exists()) {
                     throw new DuplicateVisitException("같은 날 이 매장의 방문 기록이 이미 있어 영수증을 승인할 수 없어요.");
                 }
-                String industry = findIndustryByStoreName(storeName);
+                String industry = canonicalStore != null ? strOrNull(canonicalStore.get("industry")) : null;
+                if (industry == null || industry.isBlank()) {
+                    industry = findIndustryByStoreName(storeName);
+                }
+                String address = canonicalStore != null ? strOrNull(canonicalStore.get("address")) : null;
+                if (address == null || address.isBlank()) {
+                    address = findAddressByStoreName(storeName);
+                }
                 String effectiveMenu = resolveMenuForSavings(
                         visitStoreId, storeName, menu, price, snapshot.getBoolean("ocrMenuMatch"));
                 boolean menuRejectedByValidation = effectiveMenu == null
                         || (effectiveMenu.isBlank() && ((menu != null && !menu.isBlank()) || Boolean.FALSE.equals(snapshot.getBoolean("ocrMenuMatch"))));
                 long savedAmount = (price == 0 || menuRejectedByValidation) ? 0L : ReferencePrices.savedAmount(
-                        estimateReferencePrice(effectiveMenu, industry, findAddressByStoreName(storeName)), price);
+                        estimateReferencePrice(effectiveMenu, industry, address), price);
                 com.howmuch.dto.VisitRequest visitRequest = com.howmuch.dto.VisitRequest.builder()
                         .storeId(visitStoreId)
                         .storeName(storeName)
+                        .industry(industry)
                         .menu(effectiveMenu != null && !effectiveMenu.isBlank() ? effectiveMenu : menu)
                         .price(price)
                         .verificationMethod("LOCATION_RECEIPT")
@@ -1689,16 +1697,15 @@ public class FirebaseService {
                 "imageCleanupStatus", "DELETED",
                 "imageDeletedAt", java.time.Instant.now().toString()
         );
-        var future = receiptRef.get();
-        if (future != null) {
-            DocumentSnapshot current = future.get();
-            if (current != null && current.exists()) {
-                if ("PENDING".equalsIgnoreCase(current.getString("status"))) return;
-                List<String> currentUrls = stringList(current.get("imageUrls"));
-                if (!currentUrls.isEmpty() && !currentUrls.equals(cleanedUrls)) return;
-            }
-        }
-        receiptRef.update(update).get();
+        db.runTransaction(transaction -> {
+            DocumentSnapshot current = transaction.get(receiptRef).get();
+            if (current == null || !current.exists()) return null;
+            if ("PENDING".equalsIgnoreCase(current.getString("status"))) return null;
+            List<String> currentUrls = stringList(current.get("imageUrls"));
+            if (!currentUrls.isEmpty() && !currentUrls.equals(cleanedUrls)) return null;
+            transaction.update(receiptRef, update);
+            return null;
+        }).get();
     }
 
     /** 정리 재시도 상한. 넘으면 FAILED로 바꿔 대기열 앞을 막지 않게 합니다. */
@@ -1708,22 +1715,21 @@ public class FirebaseService {
 
     private void recordReceiptCleanupFailure(DocumentReference receiptRef, List<String> expectedUrls) {
         try {
-            DocumentSnapshot current = receiptRef.get().get();
-            if (current != null && current.exists()
-                    && "PENDING".equalsIgnoreCase(current.getString("status"))) {
-                return;
-            }
-            if (current != null && current.exists()) {
+            db.runTransaction(transaction -> {
+                DocumentSnapshot current = transaction.get(receiptRef).get();
+                if (current == null || !current.exists()) return null;
+                if ("PENDING".equalsIgnoreCase(current.getString("status"))) return null;
                 List<String> currentUrls = stringList(current.get("imageUrls"));
                 if (!currentUrls.isEmpty() && expectedUrls != null && !currentUrls.equals(expectedUrls)) {
-                    return;
+                    return null;
                 }
-            }
-            Long attempts = current.getLong("imageCleanupAttempts");
-            long next = (attempts == null ? 0L : attempts) + 1L;
-            receiptRef.update(Map.of(
-                    "imageCleanupAttempts", next,
-                    "imageCleanupStatus", next >= MAX_RECEIPT_CLEANUP_ATTEMPTS ? "FAILED" : "PENDING")).get();
+                Long attempts = current.getLong("imageCleanupAttempts");
+                long next = (attempts == null ? 0L : attempts) + 1L;
+                transaction.update(receiptRef, Map.of(
+                        "imageCleanupAttempts", next,
+                        "imageCleanupStatus", next >= MAX_RECEIPT_CLEANUP_ATTEMPTS ? "FAILED" : "PENDING"));
+                return null;
+            }).get();
         } catch (Exception e) {
             log.warn("영수증 이미지 정리 실패 기록을 남기지 못했습니다. receiptId={}", receiptRef.getId());
         }
@@ -2531,16 +2537,34 @@ public class FirebaseService {
     /** 관리자 회원 목록이 한 번에 읽는 회원 문서 상한(정렬을 메모리에서 하므로 읽기량을 묶어 둡니다). */
     private static final int MAX_ADMIN_USER_SCAN = 5000;
 
-    // 💡 매장명으로 업종 조회 (공공데이터 인메모리 캐시 사용 — Firestore 읽기 0)
+    // 💡 매장 ID 또는 매장명으로 업종 조회 (공공데이터 인메모리 캐시 사용 — Firestore 읽기 0)
     public String findIndustryByStoreName(String storeName) {
-        if (storeName == null || storeName.isBlank()) return null;
-        Map<String, Object> store = resolveReviewStore(storeName, getAllStores());
+        return findIndustryForStore(null, storeName);
+    }
+
+    public String findIndustryForStore(String storeId, String storeName) {
+        String key = storeId != null && !storeId.isBlank() ? storeId : storeName;
+        if (key == null || key.isBlank()) return null;
+        Map<String, Object> store = resolveReviewStore(key, getAllStores());
+        if (store == null && storeId != null && !storeId.isBlank()
+                && storeName != null && !storeName.isBlank()) {
+            store = resolveReviewStore(storeName, getAllStores());
+        }
         return store == null ? null : strOrNull(store.get("industry"));
     }
 
     public String findAddressByStoreName(String storeName) {
-        if (storeName == null || storeName.isBlank()) return null;
-        Map<String, Object> store = resolveReviewStore(storeName, getAllStores());
+        return findAddressForStore(null, storeName);
+    }
+
+    public String findAddressForStore(String storeId, String storeName) {
+        String key = storeId != null && !storeId.isBlank() ? storeId : storeName;
+        if (key == null || key.isBlank()) return null;
+        Map<String, Object> store = resolveReviewStore(key, getAllStores());
+        if (store == null && storeId != null && !storeId.isBlank()
+                && storeName != null && !storeName.isBlank()) {
+            store = resolveReviewStore(storeName, getAllStores());
+        }
         return store == null ? null : strOrNull(store.get("address"));
     }
 

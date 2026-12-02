@@ -87,6 +87,13 @@ class FirebaseServiceReceiptApprovalTest {
         when(receipt.getLong("price")).thenReturn(6000L);
         mockUsableOcrEvidence();
         when(receipt.get("imageUrls")).thenReturn(java.util.List.of("owned-receipt-url"));
+        DocumentSnapshot afterApproval = mock(DocumentSnapshot.class);
+        when(afterApproval.exists()).thenReturn(true);
+        when(afterApproval.getString("status")).thenReturn("APPROVED");
+        when(afterApproval.get("imageUrls")).thenReturn(java.util.List.of("owned-receipt-url"));
+        when(transaction.get(receiptRef))
+                .thenReturn(ApiFutures.immediateFuture(receipt))
+                .thenReturn(ApiFutures.immediateFuture(afterApproval));
         when(imageStorage.deleteOwned(eq("user-1"), anyCollection()))
                 .thenReturn(1);
 
@@ -100,15 +107,68 @@ class FirebaseServiceReceiptApprovalTest {
                 .containsEntry("verificationMethod", "LOCATION_RECEIPT")
                 .containsEntry("verificationDistanceMeters", 25.0);
         ArgumentCaptor<Map<String, Object>> receiptUpdate = ArgumentCaptor.forClass(Map.class);
-        verify(transaction).update(eq(receiptRef), receiptUpdate.capture());
-        assertThat(receiptUpdate.getValue())
+        verify(transaction, org.mockito.Mockito.times(2)).update(eq(receiptRef), receiptUpdate.capture());
+        assertThat(receiptUpdate.getAllValues().get(0))
                 .containsEntry("status", "APPROVED")
                 .containsEntry("visitId", "visit-1");
         verify(imageStorage).deleteOwned(eq("user-1"), argThat(urls ->
                 urls.size() == 1 && urls.contains("owned-receipt-url")));
-        verify(receiptRef).update(argThat(update ->
-                "DELETED".equals(update.get("imageCleanupStatus"))
-                        && java.util.List.of().equals(update.get("imageUrls"))));
+        assertThat(receiptUpdate.getAllValues().get(1))
+                .containsEntry("imageCleanupStatus", "DELETED")
+                .containsEntry("imageUrls", java.util.List.of());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void cleanupTransactionSkipsWipingImagesWhenReceiptWasResubmittedPending() throws Exception {
+        when(receipt.exists()).thenReturn(true);
+        when(receipt.getString("status")).thenReturn("PENDING");
+        when(receipt.getString("userId")).thenReturn("user-1");
+        when(receipt.getString("storeId")).thenReturn("store-1");
+        when(receipt.getString("storeName")).thenReturn("테스트 식당");
+        when(receipt.getString("menu")).thenReturn("국밥");
+        when(receipt.getLong("price")).thenReturn(6000L);
+        mockUsableOcrEvidence();
+        when(receipt.get("imageUrls")).thenReturn(java.util.List.of("old-url"));
+        DocumentSnapshot resubmitted = mock(DocumentSnapshot.class);
+        when(resubmitted.exists()).thenReturn(true);
+        when(resubmitted.getString("status")).thenReturn("PENDING");
+        when(resubmitted.get("imageUrls")).thenReturn(java.util.List.of("new-resubmitted-url"));
+        when(transaction.get(receiptRef))
+                .thenReturn(ApiFutures.immediateFuture(receipt))
+                .thenReturn(ApiFutures.immediateFuture(resubmitted));
+        when(imageStorage.deleteOwned(eq("user-1"), anyCollection())).thenReturn(1);
+
+        service.approveReceiptVerification("receipt-1", "ADMIN");
+
+        ArgumentCaptor<Map<String, Object>> receiptUpdate = ArgumentCaptor.forClass(Map.class);
+        verify(transaction, org.mockito.Mockito.times(1)).update(eq(receiptRef), receiptUpdate.capture());
+        assertThat(receiptUpdate.getValue()).containsEntry("status", "APPROVED");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void approvalPreservesIndustryFromCanonicalStoreForSameNamedStores() throws Exception {
+        ReflectionTestUtils.setField(service, "cachedStores", java.util.List.of(
+                Map.of("storeId", "store-seoul", "storeName", "동명식당", "industry", "한식", "address", "서울 중구"),
+                Map.of("storeId", "store-busan", "storeName", "동명식당", "industry", "중식", "address", "부산 중구")));
+        when(receipt.exists()).thenReturn(true);
+        when(receipt.getString("status")).thenReturn("PENDING");
+        when(receipt.getString("userId")).thenReturn("user-1");
+        when(receipt.getString("storeId")).thenReturn("store-busan");
+        when(receipt.getString("storeName")).thenReturn("동명식당");
+        when(receipt.getString("menu")).thenReturn("짜장면");
+        when(receipt.getLong("price")).thenReturn(5000L);
+        mockUsableOcrEvidence();
+        when(receipt.get("imageUrls")).thenReturn(java.util.List.of());
+
+        service.approveReceiptVerification("receipt-1", "ADMIN");
+
+        ArgumentCaptor<Map<String, Object>> visitData = ArgumentCaptor.forClass(Map.class);
+        verify(transaction).create(eq(visitRef), visitData.capture());
+        assertThat(visitData.getValue())
+                .containsEntry("storeId", "store-busan")
+                .containsEntry("industry", "중식");
     }
 
     @Test

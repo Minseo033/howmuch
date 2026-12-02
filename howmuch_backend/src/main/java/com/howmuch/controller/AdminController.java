@@ -98,11 +98,17 @@ public class AdminController {
                     "message", "서버에 ADMIN_KEY가 설정되지 않았습니다."
             ));
         }
+        String address = clientAddress(request);
+        String rateLimitKey = "admin-auth:" + address;
+        if (rateLimiter.isLimited(rateLimitKey, maxAdminAuthFailures, 5 * 60_000L)) {
+            return ResponseEntity.status(429).body(Map.of(
+                    "success", false,
+                    "message", "어드민 로그인 시도가 너무 많습니다. 잠시 후 다시 시도해주세요."));
+        }
         String provided = request.getHeader("X-Admin-Key");
         if (provided == null || !constantTimeEquals(provided, adminKey)) {
-            String address = clientAddress(request);
             if (!rateLimiter.tryAcquire(
-                    "admin-auth:" + address,
+                    rateLimitKey,
                     maxAdminAuthFailures,
                     5 * 60_000L)) {
                 return ResponseEntity.status(429).body(Map.of(

@@ -257,6 +257,27 @@ class VisitControllerTest {
         verifyNoInteractions(firebaseService);
     }
 
+    @Test
+    @SuppressWarnings("unchecked")
+    void estimateUsesStoreIdWhenProvidedForSameNamedStores() {
+        authenticate();
+        when(firebaseService.findIndustryForStore("store-busan", "동명식당")).thenReturn("중식");
+        when(firebaseService.resolveMenuForSavings("store-busan", "동명식당", "짜장면", 5_000L, null))
+                .thenReturn("짜장면");
+        when(firebaseService.findAddressForStore("store-busan", "동명식당")).thenReturn("부산 중구");
+        when(firebaseService.estimateReferencePrice("짜장면", "중식", "부산 중구"))
+                .thenReturn(Optional.of(new com.howmuch.service.ReferencePrices.Estimate(
+                        7_000L, "TRUE_PRICE", "부산 평균가", "2026-10", 12)));
+
+        ResponseEntity<?> response = controller.estimateSavedAmount(
+                "store-busan", "동명식당", "짜장면", 5_000L, request);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat((java.util.Map<String, Object>) response.getBody())
+                .containsEntry("referencePriceAvailable", true)
+                .containsEntry("savedAmount", 2_000L);
+    }
+
     private void authenticate() {
         request.setAttribute(SessionAuthFilter.UID_ATTRIBUTE, "user-1");
     }

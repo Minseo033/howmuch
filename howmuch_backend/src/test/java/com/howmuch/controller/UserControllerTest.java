@@ -138,4 +138,34 @@ class UserControllerTest {
         UserController controller = new UserController(mock(FirebaseService.class), withdrawals);
         assertEquals(404, controller.withdrawalStatus("00000000-0000-4000-8000-000000000001").getStatusCode().value());
     }
+
+    @Test
+    void concurrentWithdrawalReturnsConflictInsteadOfServerError() throws Exception {
+        AccountWithdrawalService withdrawals = mock(AccountWithdrawalService.class);
+        UserController controller = new UserController(mock(FirebaseService.class), withdrawals);
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.setAttribute(SessionAuthFilter.UID_ATTRIBUTE, "user-1");
+        doThrow(new IllegalStateException("이미 탈퇴 처리 중입니다."))
+                .when(withdrawals).submit(org.mockito.ArgumentMatchers.eq("user-1"), any());
+
+        ResponseEntity<?> response = controller.deleteUser(request, "00000000-0000-4000-8000-000000000002");
+
+        assertEquals(409, response.getStatusCode().value());
+    }
+
+    @Test
+    void rateLimitsUnauthenticatedWithdrawalStatusPollingPerIp() throws Exception {
+        AccountWithdrawalService withdrawals = mock(AccountWithdrawalService.class);
+        UserController controller = new UserController(mock(FirebaseService.class), withdrawals);
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.setRemoteAddr("203.0.113.10");
+        String id = "00000000-0000-4000-8000-000000000001";
+
+        for (int i = 0; i < 30; i++) {
+            assertEquals(404, controller.withdrawalStatus(request, id).getStatusCode().value());
+        }
+        ResponseEntity<?> blocked = controller.withdrawalStatus(request, id);
+        assertEquals(429, blocked.getStatusCode().value());
+        verify(withdrawals, org.mockito.Mockito.times(30)).status(id);
+    }
 }

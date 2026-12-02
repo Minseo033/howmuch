@@ -158,6 +158,27 @@ class AdminControllerTest {
     }
 
     @Test
+    void locksOutIpEvenForValidAdminKeyAfterTooManyFailedAttempts() {
+        SimpleRateLimiter realLimiter = new SimpleRateLimiter();
+        AdminController limitedController = new AdminController(
+                firebaseService, reportImageStorage, publicDataService, realLimiter);
+        ReflectionTestUtils.setField(limitedController, "adminKey", "admin-secret");
+        ReflectionTestUtils.setField(limitedController, "maxAdminAuthFailures", 2);
+
+        MockHttpServletRequest wrongReq = new MockHttpServletRequest();
+        wrongReq.setRemoteAddr("198.51.100.7");
+        wrongReq.addHeader("X-Admin-Key", "wrong-key");
+        assertThat(limitedController.getStoresSnapshot(wrongReq).getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        assertThat(limitedController.getStoresSnapshot(wrongReq).getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+
+        MockHttpServletRequest validReq = new MockHttpServletRequest();
+        validReq.setRemoteAddr("198.51.100.7");
+        validReq.addHeader("X-Admin-Key", "admin-secret");
+        assertThat(limitedController.getStoresSnapshot(validReq).getStatusCode()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+        verifyNoInteractions(firebaseService);
+    }
+
+    @Test
     void rateLimitsRepeatedInvalidAdminKeysWithoutBlockingARequestThread() {
         request.removeHeader("X-Admin-Key");
         request.addHeader("X-Admin-Key", "wrong-key");

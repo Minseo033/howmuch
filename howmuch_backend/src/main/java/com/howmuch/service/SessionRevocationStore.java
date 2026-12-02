@@ -89,7 +89,9 @@ public class SessionRevocationStore {
                 long cutoff = Math.max(current, requestedCutoff);
                 transaction.set(reference, Map.of(
                         "revokedAfter", cutoff,
-                        "updatedAt", System.currentTimeMillis()), SetOptions.merge());
+                        "revokedTokens", Map.of(),
+                        "updatedAt", System.currentTimeMillis()),
+                        SetOptions.mergeFields("revokedAfter", "revokedTokens", "updatedAt"));
                 return cutoff;
             }).get(timeoutMillis, TimeUnit.MILLISECONDS);
         } catch (Exception e) {
@@ -123,7 +125,7 @@ public class SessionRevocationStore {
                 if (cutoff != Long.MIN_VALUE) next.put("revokedAfter", cutoff);
                 next.put("revokedTokens", tokens);
                 next.put("updatedAt", now);
-                transaction.set(reference, next, SetOptions.merge());
+                transaction.set(reference, next, SetOptions.mergeFields(new java.util.ArrayList<>(next.keySet())));
                 return new Revocation(cutoff, issuedAtValues(tokens), revocationOf(current).withdrawalPending());
             }).get(timeoutMillis, TimeUnit.MILLISECONDS);
         } catch (Exception e) {

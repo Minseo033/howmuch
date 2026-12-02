@@ -1,10 +1,12 @@
 package com.howmuch.controller;
 
+import com.howmuch.config.ClientIpResolver;
 import com.howmuch.config.SessionAuthFilter;
 import com.howmuch.dto.UserProfileRequest;
 import com.howmuch.dto.UserProfileResponse;
 import com.howmuch.service.FirebaseService;
 import com.howmuch.service.AccountWithdrawalService;
+import com.howmuch.service.SimpleRateLimiter;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -22,14 +24,28 @@ public class UserController {
 
     private static final Pattern EMAIL_PATTERN = Pattern.compile(
             "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$");
+    private static final int WITHDRAWAL_STATUS_MAX_REQUESTS = 30;
+    private static final long WITHDRAWAL_STATUS_WINDOW_MILLIS = 5 * 60_000L;
 
     private final FirebaseService firebaseService;
     private final AccountWithdrawalService withdrawals;
+    private final SimpleRateLimiter rateLimiter;
+    private final ClientIpResolver clientIpResolver;
 
     @Autowired
-    public UserController(FirebaseService firebaseService, AccountWithdrawalService withdrawals) {
+    public UserController(
+            FirebaseService firebaseService,
+            AccountWithdrawalService withdrawals,
+            SimpleRateLimiter rateLimiter,
+            ClientIpResolver clientIpResolver) {
         this.firebaseService = firebaseService;
         this.withdrawals = withdrawals;
+        this.rateLimiter = rateLimiter;
+        this.clientIpResolver = clientIpResolver;
+    }
+
+    UserController(FirebaseService firebaseService, AccountWithdrawalService withdrawals) {
+        this(firebaseService, withdrawals, new SimpleRateLimiter(), new ClientIpResolver("127.0.0.1/32,::1/128"));
     }
 
     UserController(FirebaseService firebaseService) {
@@ -142,6 +158,8 @@ public class UserController {
             return ResponseEntity.status(job.completed() ? 200 : 202).body(job.response());
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
+        } catch (IllegalStateException e) {
+            return ResponseEntity.status(409).body(Map.of("success", false, "message", e.getMessage()));
         } catch (Exception e) {
             log.error("[UserController] 회원 탈퇴 중 오류 발생: ", e);
             return ResponseEntity.status(500).body(Map.of(
@@ -151,7 +169,18 @@ public class UserController {
     }
 
     @GetMapping("/withdrawal-status")
-    public ResponseEntity<?> withdrawalStatus(@RequestHeader("X-Withdrawal-Request-Id") String requestId) {
+    public ResponseEntity<?> withdrawalStatus(
+            HttpServletRequest httpRequest,
+            @RequestHeader("X-Withdrawal-Request-Id") String requestId) {
+        String address = httpRequest == null ? "unknown" : clientIpResolver.resolve(httpRequest);
+        if (!rateLimiter.tryAcquire(
+                "withdrawal-status:" + address,
+                WITHDRAWAL_STATUS_MAX_REQUESTS,
+                WITHDRAWAL_STATUS_WINDOW_MILLIS)) {
+            return ResponseEntity.status(429).body(Map.of(
+                    "success", false,
+                    "message", "탈퇴 상태 확인 요청이 너무 많습니다. 잠시 후 다시 시도해주세요."));
+        }
         try {
             var job = withdrawals.status(requestId);
             return job == null ? ResponseEntity.notFound().build() : ResponseEntity.ok(job.response());
@@ -160,5 +189,9 @@ public class UserController {
         } catch (Exception e) {
             return ResponseEntity.status(503).body(Map.of("success", false, "message", "탈퇴 상태를 잠시 확인할 수 없습니다."));
         }
+    }
+
+    ResponseEntity<?> withdrawalStatus(String requestId) {
+        return withdrawalStatus(null, requestId);
     }
 }

@@ -47,6 +47,22 @@ public class SimpleRateLimiter {
         }
     }
 
+    /**
+     * 현재 키가 윈도우 내 한도에 도달했는지 카운터를 증가시키지 않고 확인합니다.
+     * 인증 브루트포스 방어처럼 검증 전에 잠금 여부를 먼저 확인할 때 사용합니다.
+     */
+    public boolean isLimited(String key, int maxRequests, long windowMillis) {
+        WindowCounter counter = counters.get(key);
+        if (counter == null) return false;
+        long now = System.currentTimeMillis();
+        synchronized (counter) {
+            if (now - counter.windowStartMillis >= windowMillis) {
+                return false;
+            }
+            return counter.count.get() >= maxRequests;
+        }
+    }
+
     /** 메모리 누수 방지: 비활성 키 정리 (요청이 끊긴 유저의 카운터 제거) */
     public void evictIdle(long idleMillis) {
         long now = System.currentTimeMillis();

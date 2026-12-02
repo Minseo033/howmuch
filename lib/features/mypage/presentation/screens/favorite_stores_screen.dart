@@ -30,6 +30,7 @@ class _FavoriteStoresScreenState extends ConsumerState<FavoriteStoresScreen> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
       ref.read(favoriteStoresProvider.notifier).loadFavorites();
     });
   }

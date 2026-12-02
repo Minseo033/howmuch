@@ -105,13 +105,16 @@ class TodaysPickService {
 
   /// Render의 공유 IP가 보조 날씨 API의 사용량 제한을 받을 때도 사용자의
   /// 네트워크에서 한 번 더 조회해 오늘의 픽 온도를 복구한다.
+  /// 정밀 위치 좌표가 해외 날씨 서비스로 직접 전송되지 않도록 약 5km 격자(0.05도)로 반올림한다.
   Future<Map<String, dynamic>?> getDeviceWeather({
     required double lat,
     required double lng,
   }) async {
+    final gridLat = ((lat * 20).round() / 20).toStringAsFixed(2);
+    final gridLng = ((lng * 20).round() / 20).toStringAsFixed(2);
     final url = Uri.https('api.open-meteo.com', '/v1/forecast', {
-      'latitude': lat.toString(),
-      'longitude': lng.toString(),
+      'latitude': gridLat,
+      'longitude': gridLng,
       'current': 'temperature_2m,weather_code',
       'timezone': 'Asia/Seoul',
     });

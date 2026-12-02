@@ -67,4 +67,23 @@ void main() {
       isFalse,
     );
   });
+
+  test('popup-blocked error surfaces a popup guidance message', () async {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    final serviceProvider = Provider(
+      (ref) => KakaoLoginService(
+        ref,
+        talkInstalled: () async => false,
+        accountLogin: () async {
+          throw PlatformException(code: 'POPUP_BLOCKED');
+        },
+      ),
+    );
+
+    final result = await container.read(serviceProvider).login(navigate: false);
+
+    expect(result.status, KakaoLoginStatus.failed);
+    expect(result.errorMessage, contains('팝업'));
+  });
 }
