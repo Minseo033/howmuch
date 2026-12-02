@@ -72,6 +72,6 @@ public class SimpleRateLimiter {
     /** 요청 키가 계속 늘어날 수 있는 공개 API의 카운터를 주기적으로 정리합니다. */
     @Scheduled(fixedDelayString = "${rate-limit.eviction.delay-ms:3600000}")
     public void evictExpiredCounters() {
-        evictIdle(7L * 24 * 60 * 60 * 1000);
+        evictIdle(2L * 60 * 60 * 1000);
     }
 }

@@ -215,8 +215,14 @@ public class AdminController {
         if (denied != null) return denied;
         ResponseEntity<?> invalidId = validateDocumentId(id);
         if (invalidId != null) return invalidId;
+        final Long expectedVersion;
         try {
-            Long expectedVersion = parseOptionalVersion(body == null ? null : body.get("submissionVersion"));
+            expectedVersion = parseOptionalVersion(body == null ? null : body.get("submissionVersion"));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of(
+                    "success", false, "message", e.getMessage()));
+        }
+        try {
             String expectedCreatedAt = body != null && body.get("createdAt") instanceof String s && !s.isBlank()
                     ? s.trim() : null;
             if (expectedVersion == null && expectedCreatedAt == null) {
@@ -264,8 +270,14 @@ public class AdminController {
             return ResponseEntity.badRequest().body(Map.of(
                     "success", false, "message", "반려 사유는 500자 이내로 입력해주세요."));
         }
+        final Long expectedVersion;
         try {
-            Long expectedVersion = parseOptionalVersion(body == null ? null : body.get("submissionVersion"));
+            expectedVersion = parseOptionalVersion(body == null ? null : body.get("submissionVersion"));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of(
+                    "success", false, "message", e.getMessage()));
+        }
+        try {
             String expectedCreatedAt = body != null && body.get("createdAt") instanceof String s && !s.isBlank()
                     ? s.trim() : null;
             if (expectedVersion == null && expectedCreatedAt == null) {

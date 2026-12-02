@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
@@ -195,7 +196,7 @@ class ApiClient {
     Map<String, String>? requestHeaders,
     Duration timeout,
   ) async {
-    final response = await http
+    final response = await _clientForZone()
         .get(url, headers: requestHeaders)
         .timeout(timeout);
     await handleResponseStatus(
@@ -205,6 +206,15 @@ class ApiClient {
     return response;
   }
 
+  static final Expando<http.Client> _zoneClients = Expando<http.Client>(
+    'ApiClient.httpClient',
+  );
+
+  /// Reuses one persistent HTTP client per Zone so production keeps TCP/TLS
+  /// connections alive while test `http.runWithClient` zones stay isolated.
+  static http.Client _clientForZone() =>
+      _zoneClients[Zone.current] ??= http.Client();
+
   static Future<http.Response> post(
     Uri url, {
     Map<String, String>? headers,
@@ -212,7 +222,7 @@ class ApiClient {
     Encoding? encoding,
     Duration timeout = defaultTimeout,
   }) async {
-    final response = await http
+    final response = await _clientForZone()
         .post(url, headers: headers, body: body, encoding: encoding)
         .timeout(timeout);
     _invalidateAfterWrite('POST', url, response.statusCode);
@@ -227,7 +237,7 @@ class ApiClient {
     Encoding? encoding,
     Duration timeout = defaultTimeout,
   }) async {
-    final response = await http
+    final response = await _clientForZone()
         .put(url, headers: headers, body: body, encoding: encoding)
         .timeout(timeout);
     _invalidateAfterWrite('PUT', url, response.statusCode);
@@ -242,7 +252,7 @@ class ApiClient {
     Encoding? encoding,
     Duration timeout = defaultTimeout,
   }) async {
-    final response = await http
+    final response = await _clientForZone()
         .patch(url, headers: headers, body: body, encoding: encoding)
         .timeout(timeout);
     _invalidateAfterWrite('PATCH', url, response.statusCode);
@@ -257,7 +267,7 @@ class ApiClient {
     Encoding? encoding,
     Duration timeout = defaultTimeout,
   }) async {
-    final response = await http
+    final response = await _clientForZone()
         .delete(url, headers: headers, body: body, encoding: encoding)
         .timeout(timeout);
     _invalidateAfterWrite('DELETE', url, response.statusCode);

@@ -94,13 +94,21 @@ public class ReceiptOcrService {
                     "requests", List.of(Map.of(
                             "image", Map.of("content", encoded),
                             "features", List.of(Map.of("type", "TEXT_DETECTION")))));
+            long effectiveTimeoutMs = Math.max(100, timeoutMs);
             HttpRequest request = HttpRequest.newBuilder(URI.create(endpoint))
                     .header("X-Goog-Api-Key", apiKey)
                     .header("Content-Type", "application/json")
-                    .timeout(java.time.Duration.ofMillis(Math.max(100, timeoutMs)))
+                    .timeout(java.time.Duration.ofMillis(effectiveTimeoutMs))
                     .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(requestBody)))
                     .build();
-            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+            var future = httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofString());
+            HttpResponse<String> response;
+            try {
+                response = future.get(effectiveTimeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS);
+            } catch (Exception ex) {
+                future.cancel(true);
+                throw ex;
+            }
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
                 log.warn("Receipt OCR request failed: status={}", response.statusCode());
                 return Result.unavailable("OCR_PROVIDER_ERROR");

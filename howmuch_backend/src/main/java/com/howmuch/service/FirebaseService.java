@@ -504,9 +504,8 @@ public class FirebaseService {
 
     /** Includes closed stores for existing favorites, reviewed history and detail only. */
     public Map<String, Object> getStoreById(String storeId) {
-        return getStoreCatalogEntry().stores().stream()
-                .filter(store -> java.util.Objects.equals(storeId, store.get("storeId")))
-                .findFirst().orElse(null);
+        if (storeId == null) return null;
+        return getStoreCatalogEntry().storesById().get(storeId);
     }
 
     private AllStoresCacheEntry getStoreCatalogEntry() {
@@ -532,6 +531,13 @@ public class FirebaseService {
             }
             long buildStarted = System.nanoTime();
             List<Map<String, Object>> stores = buildAllStores(govSnapshot, userSnapshot, correctionSnapshot);
+            Map<String, Map<String, Object>> storesById = new HashMap<>(Math.max(16, (int) (stores.size() / 0.75f) + 1));
+            for (Map<String, Object> store : stores) {
+                Object id = store.get("storeId");
+                if (id instanceof String storeId && !storeId.isEmpty()) {
+                    storesById.putIfAbsent(storeId, store);
+                }
+            }
             List<Map<String, Object>> discoverable = stores.stream()
                     .filter(store -> !Boolean.TRUE.equals(store.get("isClosed"))).toList();
             CatalogTiming.record("catalog_build", buildStarted);
@@ -546,7 +552,8 @@ public class FirebaseService {
                 etag = "\"" + java.util.HexFormat.of().formatHex(digest.digest()) + "\"";
             } catch (Exception exception) { throw new IllegalStateException("매장 목록의 검증값을 계산하지 못했습니다.", exception); }
             finally { CatalogTiming.record("catalog_etag", etagStarted); }
-            allStoresCache = new AllStoresCacheEntry(govSnapshot, userSnapshot, correctionSnapshot, stores, discoverable, etag);
+            allStoresCache = new AllStoresCacheEntry(
+                    govSnapshot, userSnapshot, correctionSnapshot, stores, Collections.unmodifiableMap(storesById), discoverable, etag);
             CatalogTiming.source("miss", discoverable.size(), storeCatalogWarmingUp);
             return allStoresCache;
         }
@@ -557,6 +564,7 @@ public class FirebaseService {
             List<Map<String, Object>> userSource,
             Map<String, Map<String, Object>> correctionSource,
             List<Map<String, Object>> stores,
+            Map<String, Map<String, Object>> storesById,
             List<Map<String, Object>> discoverableStores,
             String etag) {
         boolean matches(
@@ -5564,11 +5572,13 @@ public class FirebaseService {
             groups.computeIfAbsent(id, key -> new AdminMessageGroup(key, type, title, body, createdAt))
                     .add(strOrNull(data.get("userId")), Boolean.TRUE.equals(parseBooleanSafely(data.get("isRead"))));
         }
+        Map<String, String> recipientNameCache = new HashMap<>();
         List<Map<String, Object>> items = new ArrayList<>();
         groups.values().stream()
                 .sorted(Comparator.comparing((AdminMessageGroup group) -> group.createdAt).reversed())
                 .limit(adminListLimit())
-                .forEach(group -> items.add(group.toMap(this::adminRecipientName)));
+                .forEach(group -> items.add(group.toMap(uid ->
+                        recipientNameCache.computeIfAbsent(uid, this::adminRecipientName))));
         Map<String, Object> result = new HashMap<>();
         result.put("items", items);
         result.put("truncated", documents.size() >= ADMIN_MESSAGE_SCAN_LIMIT);
@@ -5611,8 +5621,9 @@ public class FirebaseService {
         var broadcasts = db.collection("admin_broadcasts");
         if (broadcasts != null) {
             var byTime = broadcasts.whereEqualTo("createdAt", createdAt);
-            if (byTime != null && byTime.get() != null) {
-                for (DocumentSnapshot bDoc : byTime.get().get().getDocuments()) {
+            var byTimeFuture = byTime != null ? byTime.get() : null;
+            if (byTimeFuture != null) {
+                for (DocumentSnapshot bDoc : byTimeFuture.get().getDocuments()) {
                     String type = String.valueOf(bDoc.getString("type"));
                     if (!kind.types().contains(type)) continue;
                     String title = bDoc.getString("title") == null ? "" : bDoc.getString("title");

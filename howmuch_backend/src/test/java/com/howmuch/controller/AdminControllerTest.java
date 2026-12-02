@@ -179,6 +179,18 @@ class AdminControllerTest {
     }
 
     @Test
+    void returnsBadRequestForMalformedReceiptSubmissionVersion() {
+        ResponseEntity<?> approveRes = controller.approveReceipt(
+                "receipt-1", Map.of("submissionVersion", "not-a-number"), request);
+        ResponseEntity<?> rejectRes = controller.rejectReceipt(
+                "receipt-1", Map.of("reason", "흐림", "submissionVersion", "abc"), request);
+
+        assertThat(approveRes.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(rejectRes.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        verifyNoInteractions(firebaseService);
+    }
+
+    @Test
     void rateLimitsRepeatedInvalidAdminKeysWithoutBlockingARequestThread() {
         request.removeHeader("X-Admin-Key");
         request.addHeader("X-Admin-Key", "wrong-key");
