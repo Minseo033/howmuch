@@ -176,6 +176,8 @@ class AdminControllerTest {
         validReq.addHeader("X-Admin-Key", "admin-secret");
         assertThat(limitedController.getStoresSnapshot(validReq).getStatusCode()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
         verifyNoInteractions(firebaseService);
+        assertThat(realLimiter.isLimited("admin-auth:198.51.100.7", 2, 0L)).isFalse();
+        realLimiter.evictExpiredCounters();
     }
 
     @Test

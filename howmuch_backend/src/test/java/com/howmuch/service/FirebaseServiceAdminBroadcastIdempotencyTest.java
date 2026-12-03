@@ -111,6 +111,14 @@ class FirebaseServiceAdminBroadcastIdempotencyTest {
         assertThatThrownBy(() -> service.publishAdminNotice("다른 제목", "공지 본문", "req-20261203-tx"))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("다른 내용");
+
+        com.google.cloud.firestore.DocumentSnapshot recalled = mock(com.google.cloud.firestore.DocumentSnapshot.class);
+        when(recalled.exists()).thenReturn(true);
+        when(recalled.getBoolean("recalled")).thenReturn(true);
+        when(transaction.get(broadcastRef)).thenReturn(ApiFutures.immediateFuture(recalled));
+        assertThatThrownBy(() -> service.publishAdminNotice("공지 제목", "공지 본문", "req-20261203-tx"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("회수");
     }
 
     private static String expectedId(String requestId, String uid) throws Exception {
