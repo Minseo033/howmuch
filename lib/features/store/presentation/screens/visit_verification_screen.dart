@@ -693,7 +693,9 @@ class _VisitVerificationScreenState extends State<VisitVerificationScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           HowmuchSnackBar(
-            content: Text('영수증 처리 응답이 지연되고 있어요. 방문 기록을 먼저 확인한 뒤 다시 시도해주세요.'),
+            content: const Text(
+              '영수증 처리 응답이 지연되고 있어요. 방문 기록을 먼저 확인한 뒤 다시 시도해주세요.',
+            ),
           ),
         );
       }

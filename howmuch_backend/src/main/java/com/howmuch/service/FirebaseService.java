@@ -2545,20 +2545,13 @@ public class FirebaseService {
     /** 관리자 회원 목록이 한 번에 읽는 회원 문서 상한(정렬을 메모리에서 하므로 읽기량을 묶어 둡니다). */
     private static final int MAX_ADMIN_USER_SCAN = 5000;
 
-    // 💡 매장 ID 또는 매장명으로 업종 조회 (공공데이터 인메모리 캐시 사용 — Firestore 읽기 0)
+    // 💡 매장 ID 또는 매장명으로 업종·주소 조회 (공공데이터 인메모리 캐시 사용 — Firestore 읽기 0)
     public String findIndustryByStoreName(String storeName) {
         return findIndustryForStore(null, storeName);
     }
 
     public String findIndustryForStore(String storeId, String storeName) {
-        String key = storeId != null && !storeId.isBlank() ? storeId : storeName;
-        if (key == null || key.isBlank()) return null;
-        Map<String, Object> store = resolveReviewStore(key, getAllStores());
-        if (store == null && storeId != null && !storeId.isBlank()
-                && storeName != null && !storeName.isBlank()) {
-            store = resolveReviewStore(storeName, getAllStores());
-        }
-        return store == null ? null : strOrNull(store.get("industry"));
+        return findStoreField(storeId, storeName, "industry");
     }
 
     public String findAddressByStoreName(String storeName) {
@@ -2566,6 +2559,10 @@ public class FirebaseService {
     }
 
     public String findAddressForStore(String storeId, String storeName) {
+        return findStoreField(storeId, storeName, "address");
+    }
+
+    private String findStoreField(String storeId, String storeName, String field) {
         String key = storeId != null && !storeId.isBlank() ? storeId : storeName;
         if (key == null || key.isBlank()) return null;
         Map<String, Object> store = resolveReviewStore(key, getAllStores());
@@ -2573,7 +2570,7 @@ public class FirebaseService {
                 && storeName != null && !storeName.isBlank()) {
             store = resolveReviewStore(storeName, getAllStores());
         }
-        return store == null ? null : strOrNull(store.get("address"));
+        return store == null ? null : strOrNull(store.get(field));
     }
 
     String locationVisitDocumentId(
@@ -5462,73 +5459,56 @@ public class FirebaseService {
         if (ref == null) return now;
         var txFuture = db.runTransaction(transaction -> {
             DocumentSnapshot existing = transaction.get(ref).get();
-            if (existing != null && existing.exists()) {
-                if (Boolean.TRUE.equals(existing.getBoolean("recalled"))) {
-                    throw new IllegalStateException("이미 회수된 발송 요청입니다. 새 내용으로 다시 발송해주세요.");
-                }
-                String existingType = existing.getString("type");
-                String existingTitle = existing.getString("title");
-                String existingBody = existing.getString("body");
-                if ((existingType != null && !java.util.Objects.equals(existingType, type))
-                        || (existingTitle != null && !java.util.Objects.equals(existingTitle, title))
-                        || (existingBody != null && !java.util.Objects.equals(existingBody, body))) {
-                    throw new IllegalStateException("이미 다른 내용으로 사용된 요청 ID입니다. 새 요청으로 다시 시도해주세요.");
-                }
-                String existingCreatedAt = existing.getString("createdAt");
-                if (existingCreatedAt != null && !existingCreatedAt.isBlank()) {
-                    return existingCreatedAt;
-                }
-            }
-            Map<String, Object> meta = new HashMap<>();
-            meta.put("requestId", requestId);
-            meta.put("createdAt", now);
-            meta.put("type", type);
-            meta.put("title", title);
-            meta.put("body", body);
-            meta.put("recalled", false);
-            transaction.set(ref, meta);
+            String reused = resolveExistingBroadcastCreatedAt(existing, type, title, body);
+            if (reused != null) return reused;
+            transaction.set(ref, broadcastMeta(requestId, now, type, title, body));
             return now;
         });
         if (txFuture != null) {
             try {
                 return txFuture.get();
             } catch (ExecutionException ex) {
-                if (ex.getCause() instanceof IllegalStateException ise) throw ise;
                 if (ex.getCause() instanceof Exception cause) throw cause;
                 throw ex;
             }
         }
         var snapFuture = ref.get();
-        if (snapFuture != null) {
-            DocumentSnapshot existing = snapFuture.get();
-            if (existing != null && existing.exists()) {
-                if (Boolean.TRUE.equals(existing.getBoolean("recalled"))) {
-                    throw new IllegalStateException("이미 회수된 발송 요청입니다. 새 내용으로 다시 발송해주세요.");
-                }
-                String existingType = existing.getString("type");
-                String existingTitle = existing.getString("title");
-                String existingBody = existing.getString("body");
-                if ((existingType != null && !java.util.Objects.equals(existingType, type))
-                        || (existingTitle != null && !java.util.Objects.equals(existingTitle, title))
-                        || (existingBody != null && !java.util.Objects.equals(existingBody, body))) {
-                    throw new IllegalStateException("이미 다른 내용으로 사용된 요청 ID입니다. 새 요청으로 다시 시도해주세요.");
-                }
-                String existingCreatedAt = existing.getString("createdAt");
-                if (existingCreatedAt != null && !existingCreatedAt.isBlank()) {
-                    return existingCreatedAt;
-                }
-            }
+        String reused = snapFuture == null ? null
+                : resolveExistingBroadcastCreatedAt(snapFuture.get(), type, title, body);
+        if (reused != null) return reused;
+        var setFuture = ref.set(broadcastMeta(requestId, now, type, title, body));
+        if (setFuture != null) setFuture.get();
+        return now;
+    }
+
+    private static String resolveExistingBroadcastCreatedAt(
+            DocumentSnapshot existing, String type, String title, String body) {
+        if (existing == null || !existing.exists()) return null;
+        if (Boolean.TRUE.equals(existing.getBoolean("recalled"))) {
+            throw new IllegalStateException("이미 회수된 발송 요청입니다. 새 내용으로 다시 발송해주세요.");
         }
+        String existingType = existing.getString("type");
+        String existingTitle = existing.getString("title");
+        String existingBody = existing.getString("body");
+        if ((existingType != null && !java.util.Objects.equals(existingType, type))
+                || (existingTitle != null && !java.util.Objects.equals(existingTitle, title))
+                || (existingBody != null && !java.util.Objects.equals(existingBody, body))) {
+            throw new IllegalStateException("이미 다른 내용으로 사용된 요청 ID입니다. 새 요청으로 다시 시도해주세요.");
+        }
+        String existingCreatedAt = existing.getString("createdAt");
+        return existingCreatedAt != null && !existingCreatedAt.isBlank() ? existingCreatedAt : null;
+    }
+
+    private static Map<String, Object> broadcastMeta(
+            String requestId, String createdAt, String type, String title, String body) {
         Map<String, Object> meta = new HashMap<>();
         meta.put("requestId", requestId);
-        meta.put("createdAt", now);
+        meta.put("createdAt", createdAt);
         meta.put("type", type);
         meta.put("title", title);
         meta.put("body", body);
         meta.put("recalled", false);
-        var setFuture = ref.set(meta);
-        if (setFuture != null) setFuture.get();
-        return now;
+        return meta;
     }
 
     private void createNotificationForUser(

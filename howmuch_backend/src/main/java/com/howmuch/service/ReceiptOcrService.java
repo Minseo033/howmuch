@@ -59,8 +59,7 @@ public class ReceiptOcrService {
     private static final Pattern KOREAN_RECEIPT_DATE = Pattern.compile(
             "(?<![0-9])(20[0-9]{2}|[0-9]{2})\\s*년\\s*(0?[1-9]|1[0-2])\\s*월\\s*(0?[1-9]|[12][0-9]|3[01])\\s*일");
     private static final Pattern TRANSACTION_DATE_LINE = Pattern.compile(
-            "(?:거래\\s*일시|승인\\s*일시|결제\\s*일시|판매\\s*일시|발행\\s*일시|영수\\s*일시|주문\\s*일시|거래\\s*일자|판매\\s*일자)",
-            Pattern.CASE_INSENSITIVE);
+            "(?:거래\\s*일시|승인\\s*일시|결제\\s*일시|판매\\s*일시|발행\\s*일시|영수\\s*일시|주문\\s*일시|거래\\s*일자|판매\\s*일자)");
     private static final java.util.Set<String> GENERIC_STORE_TOKENS = java.util.Set.of(
             "서울", "부산", "대구", "인천", "광주", "대전", "울산", "세종", "경기", "강원", "충북", "충남", "전북", "전남", "경북", "경남", "제주",
             "강남", "홍대", "신촌", "종로", "명동", "잠실", "여의도", "건대", "성수", "마포", "영등포", "송파", "서초",

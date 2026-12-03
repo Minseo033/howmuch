@@ -68,6 +68,51 @@ class FirebaseServiceAdminBroadcastIdempotencyTest {
         assertThat(FirebaseService.isValidAdminRequestId("req_2026-10-06_0001")).isTrue();
     }
 
+    @Test
+    void transactionalBroadcastRegistryReusesSamePayloadAndRejectsMismatchedPayload() throws Exception {
+        Firestore db = mock(Firestore.class);
+        CollectionReference users = mock(CollectionReference.class);
+        QuerySnapshot userSnapshot = mock(QuerySnapshot.class);
+        when(db.collection("users")).thenReturn(users);
+        when(users.get()).thenReturn(ApiFutures.immediateFuture(userSnapshot));
+        when(userSnapshot.getDocuments()).thenReturn(List.of());
+
+        CollectionReference broadcasts = mock(CollectionReference.class);
+        DocumentReference broadcastRef = mock(DocumentReference.class);
+        com.google.cloud.firestore.Transaction transaction = mock(com.google.cloud.firestore.Transaction.class);
+        com.google.cloud.firestore.DocumentSnapshot missing = mock(com.google.cloud.firestore.DocumentSnapshot.class);
+        com.google.cloud.firestore.DocumentSnapshot stored = mock(com.google.cloud.firestore.DocumentSnapshot.class);
+        when(stored.exists()).thenReturn(true);
+        when(stored.getString("type")).thenReturn("notice");
+        when(stored.getString("title")).thenReturn("공지 제목");
+        when(stored.getString("body")).thenReturn("공지 본문");
+        when(stored.getString("createdAt")).thenReturn("2026-10-20T00:00:00Z");
+
+        when(db.collection("admin_broadcasts")).thenReturn(broadcasts);
+        when(broadcasts.document("req-20261203-tx")).thenReturn(broadcastRef);
+        when(transaction.get(broadcastRef))
+                .thenReturn(ApiFutures.immediateFuture(missing))
+                .thenReturn(ApiFutures.immediateFuture(stored))
+                .thenReturn(ApiFutures.immediateFuture(stored));
+        when(db.runTransaction(org.mockito.ArgumentMatchers.any())).thenAnswer(inv -> {
+            com.google.cloud.firestore.Transaction.Function<Object> fn = inv.getArgument(0);
+            try {
+                return ApiFutures.immediateFuture(fn.updateCallback(transaction));
+            } catch (Exception ex) {
+                return ApiFutures.immediateFailedFuture(ex);
+            }
+        });
+
+        FirebaseService service = new FirebaseService(db, mock(ReportImageStorage.class));
+        assertThat(service.publishAdminNotice("공지 제목", "공지 본문", "req-20261203-tx"))
+                .containsEntry("broadcast", true);
+        assertThat(service.publishAdminNotice("공지 제목", "공지 본문", "req-20261203-tx"))
+                .containsEntry("broadcast", true);
+        assertThatThrownBy(() -> service.publishAdminNotice("다른 제목", "공지 본문", "req-20261203-tx"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("다른 내용");
+    }
+
     private static String expectedId(String requestId, String uid) throws Exception {
         byte[] hash = MessageDigest.getInstance("SHA-256").digest(uid.getBytes(StandardCharsets.UTF_8));
         return "admin_" + requestId + "_" + HexFormat.of().formatHex(hash).substring(0, 24);

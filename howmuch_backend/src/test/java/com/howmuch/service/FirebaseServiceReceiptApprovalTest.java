@@ -169,6 +169,12 @@ class FirebaseServiceReceiptApprovalTest {
         assertThat(visitData.getValue())
                 .containsEntry("storeId", "store-busan")
                 .containsEntry("industry", "중식");
+        assertThat(service.findIndustryForStore("store-busan", "동명식당")).isEqualTo("중식");
+        assertThat(service.findAddressForStore("store-busan", "동명식당")).isEqualTo("부산 중구");
+        assertThat(service.findIndustryForStore("missing-id", "동명식당")).isNull();
+        assertThat(service.findAddressForStore("", "")).isNull();
+        assertThat(service.getStoreById("store-seoul")).containsEntry("address", "서울 중구");
+        assertThat(service.getStoreById(null)).isNull();
     }
 
     @Test

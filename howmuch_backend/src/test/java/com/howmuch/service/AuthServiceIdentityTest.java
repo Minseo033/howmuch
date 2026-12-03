@@ -47,4 +47,11 @@ class AuthServiceIdentityTest {
         org.junit.jupiter.api.Assertions.assertFalse(AuthService.issuedForApp(Map.of("id", 4242L), "1234567"));
         org.junit.jupiter.api.Assertions.assertFalse(AuthService.issuedForApp(null, "1234567"));
     }
+
+    @Test
+    void constructsConfiguredWebClientWithTimeouts() {
+        AuthService configured = new AuthService(
+                org.springframework.web.reactive.function.client.WebClient.builder(), "1234567");
+        org.junit.jupiter.api.Assertions.assertNotNull(configured);
+    }
 }
