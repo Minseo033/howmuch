@@ -404,4 +404,28 @@ void main() {
       );
     },
   );
+
+  testWidgets('timed-out receipt submission warns user to check visit history', (
+    tester,
+  ) async {
+    var posted = false;
+    await http.runWithClient(
+      () async {
+        await prepare(tester);
+        await tester.tap(find.byType(CustomBottomButton));
+        await waitForIo(tester, () => posted);
+        expect(
+          find.text('영수증 처리 응답이 지연되고 있어요. 방문 기록을 먼저 확인한 뒤 다시 시도해주세요.'),
+          findsOneWidget,
+        );
+      },
+      () => MockClient.streaming((request, _) async {
+        if (request.method == 'POST') {
+          posted = true;
+          throw TimeoutException('receipt timeout');
+        }
+        return response('{"savedAmount":0,"referencePriceAvailable":false}');
+      }),
+    );
+  });
 }

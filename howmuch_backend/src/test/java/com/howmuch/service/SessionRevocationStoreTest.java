@@ -69,12 +69,47 @@ class SessionRevocationStoreTest {
         var result = store.revokeToken("kakao:1", 700L, now + 7_200_000L);
 
         ArgumentCaptor<Map<String, Object>> written = ArgumentCaptor.forClass(Map.class);
-        verify(transaction).set(eq(reference), written.capture(), any(com.google.cloud.firestore.SetOptions.class));
+        ArgumentCaptor<com.google.cloud.firestore.SetOptions> options =
+                ArgumentCaptor.forClass(com.google.cloud.firestore.SetOptions.class);
+        verify(transaction).set(eq(reference), written.capture(), options.capture());
+        assertThat(options.getValue()).isNotEqualTo(com.google.cloud.firestore.SetOptions.merge());
         assertThat(written.getValue()).containsEntry("revokedAfter", 100L);
         assertThat((Map<String, Long>) written.getValue().get("revokedTokens")).containsOnlyKeys("500", "700");
         assertThat(result.rejects(700L)).isTrue();
         assertThat(result.rejects(500L)).isTrue();
         assertThat(result.rejects(50L)).isTrue();
         assertThat(result.rejects(800L)).isFalse();
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void revokeAtReplacesRevokedTokensMapWithoutDeepMerge() throws Exception {
+        Firestore db = mock(Firestore.class);
+        CollectionReference collection = mock(CollectionReference.class);
+        DocumentReference reference = mock(DocumentReference.class);
+        Transaction transaction = mock(Transaction.class);
+        DocumentSnapshot snapshot = mock(DocumentSnapshot.class);
+        when(db.collection("session_revocations")).thenReturn(collection);
+        when(collection.document(anyString())).thenReturn(reference);
+        when(transaction.get(reference)).thenReturn(ApiFutures.immediateFuture(snapshot));
+        when(snapshot.get("revokedAfter")).thenReturn(100L);
+        when(db.runTransaction(any())).thenAnswer(invocation -> {
+            Transaction.Function<Object> function = invocation.getArgument(0);
+            return ApiFutures.immediateFuture(function.updateCallback(transaction));
+        });
+        SessionRevocationStore store = new SessionRevocationStore(db, 1_000);
+
+        long cutoff = store.revokeAt("kakao:1", 200L);
+
+        assertThat(cutoff).isEqualTo(200L);
+        ArgumentCaptor<Map<String, Object>> written = ArgumentCaptor.forClass(Map.class);
+        ArgumentCaptor<com.google.cloud.firestore.SetOptions> options =
+                ArgumentCaptor.forClass(com.google.cloud.firestore.SetOptions.class);
+        verify(transaction).set(eq(reference), written.capture(), options.capture());
+        assertThat(options.getValue()).isEqualTo(
+                com.google.cloud.firestore.SetOptions.mergeFields("revokedAfter", "revokedTokens", "updatedAt"));
+        assertThat(written.getValue())
+                .containsEntry("revokedAfter", 200L)
+                .containsEntry("revokedTokens", Map.of());
     }
 }

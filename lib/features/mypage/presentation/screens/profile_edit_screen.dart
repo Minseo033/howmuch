@@ -47,41 +47,47 @@ class _ProfileEditScreenState extends ConsumerState<ProfileEditScreen> {
   Future<void> _saveProfile() async {
     if (_isSaving) return;
     setState(() => _isSaving = true);
-    final refreshedIdentity = await (_identityRefresh ??= ref
-        .read(kakaoLoginServiceProvider)
-        .refreshKakaoIdentity());
-    if (!mounted) return;
-    final profile = ref.read(userProfileProvider);
-    final auth = ref.read(authStateProvider);
-    final saved = await ref
-        .read(userProfileApiServiceProvider)
-        .saveProfile(
-          nickname: _nickname,
-          email:
-              usableAccountEmail(profile.email) ??
-              usableAccountEmail(auth.email) ??
-              '',
-          region: profile.region,
-          favoriteCategories: profile.favoriteCategories,
-          profileImageUrl: refreshedIdentity.profileImageUrl.isNotEmpty
-              ? refreshedIdentity.profileImageUrl
-              : (profile.profileImageUrl.isNotEmpty
-                    ? profile.profileImageUrl
-                    : auth.profileImageUrl),
-        );
+    var saved = false;
+    try {
+      final refreshedIdentity = await (_identityRefresh ??= ref
+          .read(kakaoLoginServiceProvider)
+          .refreshKakaoIdentity());
+      if (!mounted) return;
+      final profile = ref.read(userProfileProvider);
+      final auth = ref.read(authStateProvider);
+      saved = await ref
+          .read(userProfileApiServiceProvider)
+          .saveProfile(
+            nickname: _nickname,
+            email:
+                usableAccountEmail(profile.email) ??
+                usableAccountEmail(auth.email) ??
+                '',
+            region: profile.region,
+            favoriteCategories: profile.favoriteCategories,
+            profileImageUrl: refreshedIdentity.profileImageUrl.isNotEmpty
+                ? refreshedIdentity.profileImageUrl
+                : (profile.profileImageUrl.isNotEmpty
+                      ? profile.profileImageUrl
+                      : auth.profileImageUrl),
+          );
+    } catch (_) {
+      saved = false;
+    } finally {
+      if (mounted) setState(() => _isSaving = false);
+    }
     if (!mounted) return;
     if (!saved) {
-      setState(() => _isSaving = false);
       ScaffoldMessenger.of(context).showSnackBar(
         HowmuchSnackBar(content: Text('프로필 저장에 실패했어요. 다시 시도해주세요.')),
       );
       return;
     }
-    ref.read(userProfileProvider.notifier).state = profile.copyWith(
+    final latestProfile = ref.read(userProfileProvider);
+    ref.read(userProfileProvider.notifier).state = latestProfile.copyWith(
       nickname: _nickname,
     );
     _savedNickname = _nickname;
-    setState(() => _isSaving = false);
     if (!context.mounted) return;
     final messenger = ScaffoldMessenger.of(context);
     await _closeOrGoToMypage();
@@ -102,6 +108,7 @@ class _ProfileEditScreenState extends ConsumerState<ProfileEditScreen> {
     if (!_identityRefreshStarted) {
       _identityRefreshStarted = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
         _identityRefresh = ref
             .read(kakaoLoginServiceProvider)
             .refreshKakaoIdentity();

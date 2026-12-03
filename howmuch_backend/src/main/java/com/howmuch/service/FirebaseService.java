@@ -504,9 +504,8 @@ public class FirebaseService {
 
     /** Includes closed stores for existing favorites, reviewed history and detail only. */
     public Map<String, Object> getStoreById(String storeId) {
-        return getStoreCatalogEntry().stores().stream()
-                .filter(store -> java.util.Objects.equals(storeId, store.get("storeId")))
-                .findFirst().orElse(null);
+        if (storeId == null) return null;
+        return getStoreCatalogEntry().storesById().get(storeId);
     }
 
     private AllStoresCacheEntry getStoreCatalogEntry() {
@@ -532,6 +531,13 @@ public class FirebaseService {
             }
             long buildStarted = System.nanoTime();
             List<Map<String, Object>> stores = buildAllStores(govSnapshot, userSnapshot, correctionSnapshot);
+            Map<String, Map<String, Object>> storesById = new HashMap<>(Math.max(16, (int) (stores.size() / 0.75f) + 1));
+            for (Map<String, Object> store : stores) {
+                Object id = store.get("storeId");
+                if (id instanceof String storeId && !storeId.isEmpty()) {
+                    storesById.putIfAbsent(storeId, store);
+                }
+            }
             List<Map<String, Object>> discoverable = stores.stream()
                     .filter(store -> !Boolean.TRUE.equals(store.get("isClosed"))).toList();
             CatalogTiming.record("catalog_build", buildStarted);
@@ -546,7 +552,8 @@ public class FirebaseService {
                 etag = "\"" + java.util.HexFormat.of().formatHex(digest.digest()) + "\"";
             } catch (Exception exception) { throw new IllegalStateException("매장 목록의 검증값을 계산하지 못했습니다.", exception); }
             finally { CatalogTiming.record("catalog_etag", etagStarted); }
-            allStoresCache = new AllStoresCacheEntry(govSnapshot, userSnapshot, correctionSnapshot, stores, discoverable, etag);
+            allStoresCache = new AllStoresCacheEntry(
+                    govSnapshot, userSnapshot, correctionSnapshot, stores, Collections.unmodifiableMap(storesById), discoverable, etag);
             CatalogTiming.source("miss", discoverable.size(), storeCatalogWarmingUp);
             return allStoresCache;
         }
@@ -557,6 +564,7 @@ public class FirebaseService {
             List<Map<String, Object>> userSource,
             Map<String, Map<String, Object>> correctionSource,
             List<Map<String, Object>> stores,
+            Map<String, Map<String, Object>> storesById,
             List<Map<String, Object>> discoverableStores,
             String etag) {
         boolean matches(
@@ -1520,16 +1528,24 @@ public class FirebaseService {
                 if (transaction.get(visitRef).get().exists()) {
                     throw new DuplicateVisitException("같은 날 이 매장의 방문 기록이 이미 있어 영수증을 승인할 수 없어요.");
                 }
-                String industry = findIndustryByStoreName(storeName);
+                String industry = canonicalStore != null ? strOrNull(canonicalStore.get("industry")) : null;
+                if (industry == null || industry.isBlank()) {
+                    industry = findIndustryByStoreName(storeName);
+                }
+                String address = canonicalStore != null ? strOrNull(canonicalStore.get("address")) : null;
+                if (address == null || address.isBlank()) {
+                    address = findAddressByStoreName(storeName);
+                }
                 String effectiveMenu = resolveMenuForSavings(
                         visitStoreId, storeName, menu, price, snapshot.getBoolean("ocrMenuMatch"));
                 boolean menuRejectedByValidation = effectiveMenu == null
                         || (effectiveMenu.isBlank() && ((menu != null && !menu.isBlank()) || Boolean.FALSE.equals(snapshot.getBoolean("ocrMenuMatch"))));
                 long savedAmount = (price == 0 || menuRejectedByValidation) ? 0L : ReferencePrices.savedAmount(
-                        estimateReferencePrice(effectiveMenu, industry, findAddressByStoreName(storeName)), price);
+                        estimateReferencePrice(effectiveMenu, industry, address), price);
                 com.howmuch.dto.VisitRequest visitRequest = com.howmuch.dto.VisitRequest.builder()
                         .storeId(visitStoreId)
                         .storeName(storeName)
+                        .industry(industry)
                         .menu(effectiveMenu != null && !effectiveMenu.isBlank() ? effectiveMenu : menu)
                         .price(price)
                         .verificationMethod("LOCATION_RECEIPT")
@@ -1689,16 +1705,15 @@ public class FirebaseService {
                 "imageCleanupStatus", "DELETED",
                 "imageDeletedAt", java.time.Instant.now().toString()
         );
-        var future = receiptRef.get();
-        if (future != null) {
-            DocumentSnapshot current = future.get();
-            if (current != null && current.exists()) {
-                if ("PENDING".equalsIgnoreCase(current.getString("status"))) return;
-                List<String> currentUrls = stringList(current.get("imageUrls"));
-                if (!currentUrls.isEmpty() && !currentUrls.equals(cleanedUrls)) return;
-            }
-        }
-        receiptRef.update(update).get();
+        db.runTransaction(transaction -> {
+            DocumentSnapshot current = transaction.get(receiptRef).get();
+            if (current == null || !current.exists()) return null;
+            if ("PENDING".equalsIgnoreCase(current.getString("status"))) return null;
+            List<String> currentUrls = stringList(current.get("imageUrls"));
+            if (!currentUrls.isEmpty() && !currentUrls.equals(cleanedUrls)) return null;
+            transaction.update(receiptRef, update);
+            return null;
+        }).get();
     }
 
     /** 정리 재시도 상한. 넘으면 FAILED로 바꿔 대기열 앞을 막지 않게 합니다. */
@@ -1708,22 +1723,21 @@ public class FirebaseService {
 
     private void recordReceiptCleanupFailure(DocumentReference receiptRef, List<String> expectedUrls) {
         try {
-            DocumentSnapshot current = receiptRef.get().get();
-            if (current != null && current.exists()
-                    && "PENDING".equalsIgnoreCase(current.getString("status"))) {
-                return;
-            }
-            if (current != null && current.exists()) {
+            db.runTransaction(transaction -> {
+                DocumentSnapshot current = transaction.get(receiptRef).get();
+                if (current == null || !current.exists()) return null;
+                if ("PENDING".equalsIgnoreCase(current.getString("status"))) return null;
                 List<String> currentUrls = stringList(current.get("imageUrls"));
                 if (!currentUrls.isEmpty() && expectedUrls != null && !currentUrls.equals(expectedUrls)) {
-                    return;
+                    return null;
                 }
-            }
-            Long attempts = current.getLong("imageCleanupAttempts");
-            long next = (attempts == null ? 0L : attempts) + 1L;
-            receiptRef.update(Map.of(
-                    "imageCleanupAttempts", next,
-                    "imageCleanupStatus", next >= MAX_RECEIPT_CLEANUP_ATTEMPTS ? "FAILED" : "PENDING")).get();
+                Long attempts = current.getLong("imageCleanupAttempts");
+                long next = (attempts == null ? 0L : attempts) + 1L;
+                transaction.update(receiptRef, Map.of(
+                        "imageCleanupAttempts", next,
+                        "imageCleanupStatus", next >= MAX_RECEIPT_CLEANUP_ATTEMPTS ? "FAILED" : "PENDING"));
+                return null;
+            }).get();
         } catch (Exception e) {
             log.warn("영수증 이미지 정리 실패 기록을 남기지 못했습니다. receiptId={}", receiptRef.getId());
         }
@@ -2531,17 +2545,32 @@ public class FirebaseService {
     /** 관리자 회원 목록이 한 번에 읽는 회원 문서 상한(정렬을 메모리에서 하므로 읽기량을 묶어 둡니다). */
     private static final int MAX_ADMIN_USER_SCAN = 5000;
 
-    // 💡 매장명으로 업종 조회 (공공데이터 인메모리 캐시 사용 — Firestore 읽기 0)
+    // 💡 매장 ID 또는 매장명으로 업종·주소 조회 (공공데이터 인메모리 캐시 사용 — Firestore 읽기 0)
     public String findIndustryByStoreName(String storeName) {
-        if (storeName == null || storeName.isBlank()) return null;
-        Map<String, Object> store = resolveReviewStore(storeName, getAllStores());
-        return store == null ? null : strOrNull(store.get("industry"));
+        return findIndustryForStore(null, storeName);
+    }
+
+    public String findIndustryForStore(String storeId, String storeName) {
+        return findStoreField(storeId, storeName, "industry");
     }
 
     public String findAddressByStoreName(String storeName) {
-        if (storeName == null || storeName.isBlank()) return null;
-        Map<String, Object> store = resolveReviewStore(storeName, getAllStores());
-        return store == null ? null : strOrNull(store.get("address"));
+        return findAddressForStore(null, storeName);
+    }
+
+    public String findAddressForStore(String storeId, String storeName) {
+        return findStoreField(storeId, storeName, "address");
+    }
+
+    private String findStoreField(String storeId, String storeName, String field) {
+        String key = storeId != null && !storeId.isBlank() ? storeId : storeName;
+        if (key == null || key.isBlank()) return null;
+        Map<String, Object> store = resolveReviewStore(key, getAllStores());
+        if (store == null && storeId != null && !storeId.isBlank()
+                && storeName != null && !storeName.isBlank()) {
+            store = resolveReviewStore(storeName, getAllStores());
+        }
+        return store == null ? null : strOrNull(store.get(field));
     }
 
     String locationVisitDocumentId(
@@ -3325,7 +3354,7 @@ public class FirebaseService {
      * 매장명만으로는 동명이점이 충돌할 수 있으므로 주소·전화번호를 함께 해시한 식별자입니다.
      * 기존 데이터의 storeId(매장명)는 호환을 위해 조회 시 계속 지원합니다.
      */
-    private String stableStoreId(String storeName, String address, String phoneNumber) {
+    static String stableStoreId(String storeName, String address, String phoneNumber) {
         String canonical = String.join("|",
                 normalizeStoreIdentityPart(storeName),
                 normalizeStoreIdentityPart(address),
@@ -3339,7 +3368,7 @@ public class FirebaseService {
         }
     }
 
-    private String normalizeStoreIdentityPart(String value) {
+    private static String normalizeStoreIdentityPart(String value) {
         return value == null ? "" : IDENTITY_WHITESPACE.matcher(value.trim()).replaceAll(" ").toLowerCase();
     }
 
@@ -5428,29 +5457,58 @@ public class FirebaseService {
         if (broadcasts == null) return now;
         DocumentReference ref = broadcasts.document(requestId);
         if (ref == null) return now;
-        var snapFuture = ref.get();
-        if (snapFuture != null) {
-            DocumentSnapshot existing = snapFuture.get();
-            if (existing != null && existing.exists()) {
-                if (Boolean.TRUE.equals(existing.getBoolean("recalled"))) {
-                    throw new IllegalStateException("이미 회수된 발송 요청입니다. 새 내용으로 다시 발송해주세요.");
-                }
-                String existingCreatedAt = existing.getString("createdAt");
-                if (existingCreatedAt != null && !existingCreatedAt.isBlank()) {
-                    return existingCreatedAt;
-                }
+        var txFuture = db.runTransaction(transaction -> {
+            DocumentSnapshot existing = transaction.get(ref).get();
+            String reused = resolveExistingBroadcastCreatedAt(existing, type, title, body);
+            if (reused != null) return reused;
+            transaction.set(ref, broadcastMeta(requestId, now, type, title, body));
+            return now;
+        });
+        if (txFuture != null) {
+            try {
+                return txFuture.get();
+            } catch (ExecutionException ex) {
+                if (ex.getCause() instanceof Exception cause) throw cause;
+                throw ex;
             }
         }
+        var snapFuture = ref.get();
+        String reused = snapFuture == null ? null
+                : resolveExistingBroadcastCreatedAt(snapFuture.get(), type, title, body);
+        if (reused != null) return reused;
+        var setFuture = ref.set(broadcastMeta(requestId, now, type, title, body));
+        if (setFuture != null) setFuture.get();
+        return now;
+    }
+
+    private static String resolveExistingBroadcastCreatedAt(
+            DocumentSnapshot existing, String type, String title, String body) {
+        if (existing == null || !existing.exists()) return null;
+        if (Boolean.TRUE.equals(existing.getBoolean("recalled"))) {
+            throw new IllegalStateException("이미 회수된 발송 요청입니다. 새 내용으로 다시 발송해주세요.");
+        }
+        String existingType = existing.getString("type");
+        String existingTitle = existing.getString("title");
+        String existingBody = existing.getString("body");
+        if ((existingType != null && !java.util.Objects.equals(existingType, type))
+                || (existingTitle != null && !java.util.Objects.equals(existingTitle, title))
+                || (existingBody != null && !java.util.Objects.equals(existingBody, body))) {
+            throw new IllegalStateException("이미 다른 내용으로 사용된 요청 ID입니다. 새 요청으로 다시 시도해주세요.");
+        }
+        String existingCreatedAt = existing.getString("createdAt");
+        return existingCreatedAt != null && !existingCreatedAt.isBlank() ? existingCreatedAt : null;
+    }
+
+    private static Map<String, Object> broadcastMeta(
+            String requestId, String createdAt, String type, String title, String body) {
         Map<String, Object> meta = new HashMap<>();
         meta.put("requestId", requestId);
-        meta.put("createdAt", now);
+        meta.put("createdAt", createdAt);
         meta.put("type", type);
         meta.put("title", title);
         meta.put("body", body);
         meta.put("recalled", false);
-        var setFuture = ref.set(meta);
-        if (setFuture != null) setFuture.get();
-        return now;
+        return meta;
     }
 
     private void createNotificationForUser(
@@ -5540,11 +5598,13 @@ public class FirebaseService {
             groups.computeIfAbsent(id, key -> new AdminMessageGroup(key, type, title, body, createdAt))
                     .add(strOrNull(data.get("userId")), Boolean.TRUE.equals(parseBooleanSafely(data.get("isRead"))));
         }
+        Map<String, String> recipientNameCache = new HashMap<>();
         List<Map<String, Object>> items = new ArrayList<>();
         groups.values().stream()
                 .sorted(Comparator.comparing((AdminMessageGroup group) -> group.createdAt).reversed())
                 .limit(adminListLimit())
-                .forEach(group -> items.add(group.toMap(this::adminRecipientName)));
+                .forEach(group -> items.add(group.toMap(uid ->
+                        recipientNameCache.computeIfAbsent(uid, this::adminRecipientName))));
         Map<String, Object> result = new HashMap<>();
         result.put("items", items);
         result.put("truncated", documents.size() >= ADMIN_MESSAGE_SCAN_LIMIT);
@@ -5587,8 +5647,9 @@ public class FirebaseService {
         var broadcasts = db.collection("admin_broadcasts");
         if (broadcasts != null) {
             var byTime = broadcasts.whereEqualTo("createdAt", createdAt);
-            if (byTime != null && byTime.get() != null) {
-                for (DocumentSnapshot bDoc : byTime.get().get().getDocuments()) {
+            var byTimeFuture = byTime != null ? byTime.get() : null;
+            if (byTimeFuture != null) {
+                for (DocumentSnapshot bDoc : byTimeFuture.get().getDocuments()) {
                     String type = String.valueOf(bDoc.getString("type"));
                     if (!kind.types().contains(type)) continue;
                     String title = bDoc.getString("title") == null ? "" : bDoc.getString("title");

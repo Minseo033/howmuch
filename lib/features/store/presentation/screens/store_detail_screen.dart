@@ -1138,6 +1138,7 @@ class _FavoriteStoreButtonState extends ConsumerState<_FavoriteStoreButton> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
       if (ApiClient.isAuthenticated) {
         ref.read(favoriteStoresProvider.notifier).loadFavorites();
       }

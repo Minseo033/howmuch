@@ -35,6 +35,16 @@ test('entrypoints are never cached by the deployed configuration', () => {
   assert.ok(entryRule.headers.some((header) => header.key === 'Cache-Control' && /no-store/.test(header.value)));
 });
 
+test('admin page restricts outbound connect-src and disables caching', () => {
+  const entryRule = deployed.headers.find((rule) => rule.source.includes('admin.html'));
+  assert.ok(entryRule, 'admin.html cache rule exists in web/vercel.json');
+  const adminCspRule = deployed.headers.find((rule) => rule.source === '/admin.html');
+  assert.ok(adminCspRule, 'dedicated /admin.html CSP rule exists');
+  const csp = adminCspRule.headers.find((h) => h.key.toLowerCase() === 'content-security-policy')?.value ?? '';
+  assert.match(csp, /connect-src 'self' https:\/\/howmuch-backend-1xnu\.onrender\.com/);
+  assert.match(csp, /form-action 'none'/);
+});
+
 test('repository-root vercel.json mirrors the deployed configuration', () => {
   assert.deepEqual(rootCopy, deployed);
 });

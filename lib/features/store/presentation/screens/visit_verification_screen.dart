@@ -645,7 +645,9 @@ class _VisitVerificationScreenState extends State<VisitVerificationScreen> {
         response.statusCode,
         requestHeaders: request.headers,
       );
-      final body = await response.stream.bytesToString();
+      final body = await response.stream
+          .bytesToString()
+          .timeout(receiptSubmissionTimeout);
       if (response.statusCode < 200 || response.statusCode >= 300) {
         throw _ReceiptSubmissionException(
           receiptSubmissionErrorMessage(response.statusCode, body),
@@ -685,6 +687,17 @@ class _VisitVerificationScreenState extends State<VisitVerificationScreen> {
         ScaffoldMessenger.of(
           context,
         ).showSnackBar(HowmuchSnackBar(content: Text(error.message)));
+      }
+    } on TimeoutException {
+      debugPrint('영수증 인증 응답 시간 초과');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          HowmuchSnackBar(
+            content: const Text(
+              '영수증 처리 응답이 지연되고 있어요. 방문 기록을 먼저 확인한 뒤 다시 시도해주세요.',
+            ),
+          ),
+        );
       }
     } catch (_) {
       debugPrint('영수증 인증 통신 오류');
@@ -980,8 +993,10 @@ class _VisitVerificationScreenState extends State<VisitVerificationScreen> {
       return;
     }
     try {
+      final storeId = widget.store?.id.trim() ?? '';
       final response = await ApiClient.get(
         ApiClient.uri('/api/visits/estimate', {
+          if (storeId.isNotEmpty) 'storeId': storeId,
           'storeName': _storeName,
           'menu': _menuController.text.trim(),
           'price': '$price',

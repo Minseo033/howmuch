@@ -90,9 +90,14 @@ void main() {
       expect(requests, hasLength(1));
       expect(result['weatherAvailable'], isFalse);
       expect(result['recommendationBasis'], 'nearby');
-      final weather = (await service.getDeviceWeather(lat: 37.5, lng: 127.0))!;
+      final weather = (await service.getDeviceWeather(
+        lat: 37.5665,
+        lng: 126.9780,
+      ))!;
       expect(requests, hasLength(2));
       expect(requests.last.url.host, 'api.open-meteo.com');
+      expect(requests.last.url.queryParameters['latitude'], '37.55');
+      expect(requests.last.url.queryParameters['longitude'], '127.00');
       expect(weather['weatherAvailable'], isTrue);
       expect(weather['temp'], 13);
       expect(weather['weather'], '맑음');

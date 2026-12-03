@@ -159,4 +159,20 @@ void main() {
       expect((await read()).body, '3');
     }, () => MockClient((_) async => http.Response('${++calls}', 200)));
   });
+
+  test('put, patch, and delete reuse the zone HTTP client cleanly', () async {
+    final methods = <String>[];
+    await http.runWithClient(
+      () async {
+        expect((await ApiClient.put(uri, body: '{}')).statusCode, 200);
+        expect((await ApiClient.patch(uri, body: '{}')).statusCode, 200);
+        expect((await ApiClient.delete(uri)).statusCode, 200);
+      },
+      () => MockClient((req) async {
+        methods.add(req.method);
+        return http.Response('ok', 200);
+      }),
+    );
+    expect(methods, ['PUT', 'PATCH', 'DELETE']);
+  });
 }

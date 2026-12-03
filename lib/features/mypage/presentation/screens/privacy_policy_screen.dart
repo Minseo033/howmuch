@@ -191,12 +191,17 @@ class _PrivacyPolicyScreenState extends State<PrivacyPolicyScreen> {
                         body: ' · 카카오 로그인, 지도 표시, 주소·장소 검색과 위치 좌표의 동네 이름 변환',
                       ),
                       _PolicyLine(
+                        strong: 'Open-Meteo',
+                        body:
+                            ' · 기상청 날씨 응답이 비어 있을 때 약 5km 격자로 반올림한 좌표로 보조 기온·날씨 조회',
+                      ),
+                      _PolicyLine(
                         strong: '국외 이전',
                         body:
-                            ' · Google, Cloudinary, Render, Vercel은 해외 사업자로, 서비스를 이용할 때 위 정보가 '
+                            ' · Google, Cloudinary, Render, Vercel, Open-Meteo는 해외 사업자로, 서비스를 이용할 때 위 정보가 '
                             '네트워크를 통해 각 사업자의 해외 서버로 전송·보관될 수 있습니다. Firestore·Cloudinary에 '
-                            '저장된 정보는 회원 탈퇴 또는 위탁 종료 시까지 보관하며, AI 채팅 내용은 얼마고? 서버에 '
-                            '저장하지 않습니다(Google 측 처리는 Google 약관을 따릅니다). '
+                            '저장된 정보는 회원 탈퇴 또는 위탁 종료 시까지 보관하며, AI 채팅 내용과 보조 날씨 조회 좌표는 얼마고? 서버에 '
+                            '저장하지 않습니다(Google·Open-Meteo 측 처리는 각 사업자 약관을 따릅니다). '
                             '원하지 않으면 AI 채팅·사진 첨부·푸시 알림을 이용하지 않거나 회원 탈퇴를 할 수 있습니다.',
                       ),
                     ],
@@ -224,7 +229,7 @@ class _PrivacyPolicyScreenState extends State<PrivacyPolicyScreen> {
                       _PolicyLine(
                         body:
                             '· 동네 이름 변환과 장소 검색에는 카카오 로컬 API를, 날씨 확인에는 좌표를 약 5km 격자로 바꿔 '
-                            '기상청 단기예보 API를 이용합니다.',
+                            '기상청 단기예보 API를 이용하며 기상청 응답이 비어 있을 때 보조 날씨 조회(Open-Meteo)에도 약 5km 격자 좌표만 사용합니다.',
                       ),
                       _PolicyLine(
                         body:

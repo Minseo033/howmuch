@@ -59,7 +59,7 @@ class _SessionExpiredScreenState extends ConsumerState<SessionExpiredScreen> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
-    if (result.status == KakaoLoginStatus.failed && mounted) {
+    if (result.status == KakaoLoginStatus.failed && messenger.mounted) {
       messenger.showSnackBar(
         HowmuchSnackBar(content: Text('재로그인 실패: ${result.errorMessage}')),
       );

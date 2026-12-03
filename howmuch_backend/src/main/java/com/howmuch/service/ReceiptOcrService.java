@@ -58,6 +58,14 @@ public class ReceiptOcrService {
             "(?<![0-9])(20[0-9]{2}|[0-9]{2})\\s*[./-]\\s*(0?[1-9]|1[0-2])\\s*[./-]\\s*(0?[1-9]|[12][0-9]|3[01])(?![0-9])");
     private static final Pattern KOREAN_RECEIPT_DATE = Pattern.compile(
             "(?<![0-9])(20[0-9]{2}|[0-9]{2})\\s*년\\s*(0?[1-9]|1[0-2])\\s*월\\s*(0?[1-9]|[12][0-9]|3[01])\\s*일");
+    private static final Pattern TRANSACTION_DATE_LINE = Pattern.compile(
+            "(?:거래\\s*일시|승인\\s*일시|결제\\s*일시|판매\\s*일시|발행\\s*일시|영수\\s*일시|주문\\s*일시|거래\\s*일자|판매\\s*일자)");
+    private static final java.util.Set<String> GENERIC_STORE_TOKENS = java.util.Set.of(
+            "서울", "부산", "대구", "인천", "광주", "대전", "울산", "세종", "경기", "강원", "충북", "충남", "전북", "전남", "경북", "경남", "제주",
+            "강남", "홍대", "신촌", "종로", "명동", "잠실", "여의도", "건대", "성수", "마포", "영등포", "송파", "서초",
+            "중구", "서구", "동구", "남구", "북구",
+            "본점", "지점", "직영점", "가맹점", "식당", "분식", "한식", "중식", "일식", "양식", "맛집",
+            "김밥", "국수", "칼국수", "국밥", "백반", "찌개", "치킨", "피자", "카페", "커피", "베이커리", "미용실", "헤어", "세탁소", "크리닝");
     private static final ZoneId KOREA_ZONE = ZoneId.of("Asia/Seoul");
     private static final int MAX_AUTO_APPROVAL_AGE_DAYS = 7;
 
@@ -94,13 +102,21 @@ public class ReceiptOcrService {
                     "requests", List.of(Map.of(
                             "image", Map.of("content", encoded),
                             "features", List.of(Map.of("type", "TEXT_DETECTION")))));
+            long effectiveTimeoutMs = Math.max(100, timeoutMs);
             HttpRequest request = HttpRequest.newBuilder(URI.create(endpoint))
                     .header("X-Goog-Api-Key", apiKey)
                     .header("Content-Type", "application/json")
-                    .timeout(java.time.Duration.ofMillis(Math.max(100, timeoutMs)))
+                    .timeout(java.time.Duration.ofMillis(effectiveTimeoutMs))
                     .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(requestBody)))
                     .build();
-            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+            var future = httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofString());
+            HttpResponse<String> response;
+            try {
+                response = future.get(effectiveTimeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS);
+            } catch (Exception ex) {
+                future.cancel(true);
+                throw ex;
+            }
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
                 log.warn("Receipt OCR request failed: status={}", response.statusCode());
                 return Result.unavailable("OCR_PROVIDER_ERROR");
@@ -172,9 +188,27 @@ public class ReceiptOcrService {
     }
 
     private ReceiptDateExtraction extractReceiptDate(String text, LocalDate today) {
-        List<LocalDate> candidates = new java.util.ArrayList<>();
-        collectDates(RECEIPT_DATE.matcher(text), candidates);
-        collectDates(KOREAN_RECEIPT_DATE.matcher(text), candidates);
+        List<LocalDate> labeledCandidates = new java.util.ArrayList<>();
+        List<LocalDate> nonPromoCandidates = new java.util.ArrayList<>();
+        List<LocalDate> allCandidates = new java.util.ArrayList<>();
+        for (String line : text.split("\\R")) {
+            String trimmed = line.trim();
+            if (trimmed.isEmpty()) continue;
+            List<LocalDate> lineDates = new java.util.ArrayList<>();
+            collectDates(RECEIPT_DATE.matcher(trimmed), lineDates);
+            collectDates(KOREAN_RECEIPT_DATE.matcher(trimmed), lineDates);
+            if (lineDates.isEmpty()) continue;
+            allCandidates.addAll(lineDates);
+            if (TRANSACTION_DATE_LINE.matcher(trimmed).find()) {
+                labeledCandidates.addAll(lineDates);
+            }
+            if (!PROMO_OR_NOTICE_LINE.matcher(trimmed).find()) {
+                nonPromoCandidates.addAll(lineDates);
+            }
+        }
+        List<LocalDate> candidates = !labeledCandidates.isEmpty()
+                ? labeledCandidates
+                : (!nonPromoCandidates.isEmpty() ? nonPromoCandidates : allCandidates);
         if (candidates.isEmpty()) return new ReceiptDateExtraction(null, false);
 
         LocalDate closest = candidates.stream()
@@ -290,10 +324,19 @@ public class ReceiptOcrService {
                 .filter(token -> token.length() >= 2)
                 .distinct()
                 .toList();
-        long matched = tokens.stream()
+        if (tokens.size() <= 1) return false;
+        List<String> matchedTokens = tokens.stream()
                 .filter(normalizedText::contains)
-                .count();
-        return tokens.size() > 1 && matched * 2 >= tokens.size();
+                .toList();
+        if (matchedTokens.size() * 2 < tokens.size()) return false;
+        if (matchedTokens.size() == 1) {
+            String single = matchedTokens.get(0);
+            if (GENERIC_STORE_TOKENS.contains(single)
+                    || (single.length() >= 3 && single.endsWith("점"))) {
+                return false;
+            }
+        }
+        return true;
     }
 
     boolean matchesMenu(String text, String submittedMenu) {

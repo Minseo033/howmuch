@@ -259,6 +259,7 @@ public class WeatherService {
     }
 
     private Map<String, Object> fetchWeather(WeatherRequest request) {
+        long deadlineMillis = clock.millis() + MAX_TIMEOUT_MS + 500L;
         String baseDate = request.base().format(DATE_FMT);
         String baseTime = request.base().format(TIME_FMT);
         LocalDateTime base = request.base();
@@ -270,7 +271,9 @@ public class WeatherService {
         } else {
             ForecastFetch fetch = fetchForecast(baseDate, baseTime, grid);
             fetched = fetch.value();
-            if (!Boolean.TRUE.equals(fetched.get("available")) && fetch.retryOlderBase()) {
+            if (!Boolean.TRUE.equals(fetched.get("available"))
+                    && fetch.retryOlderBase()
+                    && clock.millis() < deadlineMillis) {
                 LocalDateTime previousBase = latestBaseDateTime(base.minusMinutes(1));
                 log.info("최신 예보 발표분이 비어 있어 직전 발표분으로 재조회합니다 ({} {} -> {} {})",
                         baseDate, baseTime, previousBase.format(DATE_FMT), previousBase.format(TIME_FMT));
@@ -279,7 +282,9 @@ public class WeatherService {
             }
         }
 
-        if (!Boolean.TRUE.equals(fetched.get("available")) && fallbackFetcher != null) {
+        if (!Boolean.TRUE.equals(fetched.get("available"))
+                && fallbackFetcher != null
+                && clock.millis() < deadlineMillis) {
             Map<String, Object> fallback = fetchOpenMeteo(request.lat(), request.lng());
             if (Boolean.TRUE.equals(fallback.get("available"))) {
                 fetched = fallback;

@@ -48,6 +48,8 @@ public class CloudinaryReportImageStorage implements ReportImageStorage {
         }
 
         this.cloudinary = new Cloudinary(cloudinaryUrl.trim());
+        // cloudinary-http5 interprets config.timeout in seconds (Timeout.ofSeconds).
+        this.cloudinary.config.timeout = 15;
         this.cloudName = Objects.toString(this.cloudinary.config.cloudName, "");
     }
 

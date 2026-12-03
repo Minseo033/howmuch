@@ -218,14 +218,21 @@ class FirebaseServiceReceiptDuplicateVisitTest {
         ReportImageStorage storage = (ReportImageStorage) ReflectionTestUtils.getField(service, "reportImageStorage");
         when(storage.deleteOwned(anyString(), any())).thenReturn(0);
         DocumentSnapshot afterFailure = mock(DocumentSnapshot.class);
-        when(receiptRef.get()).thenReturn(ApiFutures.immediateFuture(afterFailure));
+        when(afterFailure.exists()).thenReturn(true);
+        when(afterFailure.getString("status")).thenReturn("REJECTED");
+        when(afterFailure.get("imageUrls")).thenReturn(List.of("https://img/receipt.jpg"));
+        when(transaction.get(receiptRef))
+                .thenReturn(ApiFutures.immediateFuture(receipt))
+                .thenReturn(ApiFutures.immediateFuture(afterFailure));
 
         service.rejectReceiptVerification("receipt-1", "흐린 사진", "ADMIN");
 
         ArgumentCaptor<Map<String, Object>> update = ArgumentCaptor.forClass(Map.class);
-        verify(transaction).update(eq(receiptRef), update.capture());
-        assertThat(update.getValue()).containsEntry("imageCleanupStatus", "PENDING");
-        verify(receiptRef).update(Map.of("imageCleanupAttempts", 1L, "imageCleanupStatus", "PENDING"));
+        verify(transaction, times(2)).update(eq(receiptRef), update.capture());
+        assertThat(update.getAllValues().get(0)).containsEntry("imageCleanupStatus", "PENDING");
+        assertThat(update.getAllValues().get(1))
+                .containsEntry("imageCleanupAttempts", 1L)
+                .containsEntry("imageCleanupStatus", "PENDING");
 
         Query pending = mock(Query.class);
         Query legacy = mock(Query.class);

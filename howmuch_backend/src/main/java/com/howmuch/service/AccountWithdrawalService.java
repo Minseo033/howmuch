@@ -1,8 +1,13 @@
 package com.howmuch.service;
 
+import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
 @Service
 @Slf4j
@@ -10,6 +15,11 @@ public class AccountWithdrawalService {
     private final WithdrawalJobStore jobs;
     private final FirebaseService data;
     private final SessionTokenService sessions;
+    private final ScheduledExecutorService dispatchExecutor = Executors.newSingleThreadScheduledExecutor(task -> {
+        Thread thread = new Thread(task, "withdrawal-dispatch");
+        thread.setDaemon(true);
+        return thread;
+    });
 
     public AccountWithdrawalService(WithdrawalJobStore jobs, FirebaseService data, SessionTokenService sessions) {
         this.jobs = jobs;
@@ -17,9 +27,15 @@ public class AccountWithdrawalService {
         this.sessions = sessions;
     }
 
+    @PreDestroy
+    void shutdownDispatcher() {
+        dispatchExecutor.shutdownNow();
+    }
+
     public WithdrawalJobStore.Job submit(String uid, String requestId) throws Exception {
         WithdrawalJobStore.Job job = jobs.submit(uid, requestId, System.currentTimeMillis());
         sessions.forgetRevocation(uid);
+        scheduleProcessing(job);
         return job;
     }
 
@@ -29,12 +45,23 @@ public class AccountWithdrawalService {
         WithdrawalJobStore.Job job = jobs.submitForAdmin(
                 uid, java.util.UUID.randomUUID().toString(), System.currentTimeMillis());
         sessions.forgetRevocation(uid);
+        scheduleProcessing(job);
         return job;
+    }
+
+    private void scheduleProcessing(WithdrawalJobStore.Job job) {
+        if (job == null || job.completed()) return;
+        long delayMs = Math.max(250L, job.nextAttemptAt() - System.currentTimeMillis());
+        try {
+            dispatchExecutor.schedule(() -> process(job), delayMs, TimeUnit.MILLISECONDS);
+        } catch (Exception e) {
+            log.warn("탈퇴 비동기 즉시 실행 예약 실패; 주기 복구 작업에서 처리합니다.");
+        }
     }
 
     /** A failed deletion or restarted server leaves a durable PENDING job to retry. */
     @Scheduled(initialDelayString = "${withdrawal.initial-delay-ms:10000}",
-            fixedDelayString = "${withdrawal.retry-delay-ms:15000}")
+            fixedDelayString = "${withdrawal.retry-delay-ms:300000}")
     public void retryPending() {
         try {
             for (WithdrawalJobStore.Job job : jobs.pending()) process(job);

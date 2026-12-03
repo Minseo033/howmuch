@@ -52,4 +52,20 @@ class AccountWithdrawalServiceTest {
         verify(jobs).finish(eq(job), eq(false), anyLong());
         verify(sessions, never()).forgetRevocation(any());
     }
+
+    @Test
+    void submitAndAdminSubmitScheduleBackgroundDispatchAndCleanUpExecutor() throws Exception {
+        when(jobs.submit(eq("user"), eq(ID), anyLong())).thenReturn(job);
+        when(jobs.submitForAdmin(eq("user-2"), anyString(), anyLong()))
+                .thenReturn(new WithdrawalJobStore.Job("user-2", ID, "COMPLETED", 1, 0, 0, ""));
+        AccountWithdrawalService service = new AccountWithdrawalService(jobs, data, sessions);
+        try {
+            assertThat(service.submit("user", ID).requestId()).isEqualTo(ID);
+            assertThat(service.submitAdminWithdrawal("user-2").completed()).isTrue();
+            verify(sessions).forgetRevocation("user");
+            verify(sessions).forgetRevocation("user-2");
+        } finally {
+            service.shutdownDispatcher();
+        }
+    }
 }

@@ -149,7 +149,10 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
     SharedPreferences prefs,
     Map<String, dynamic> profile,
   ) async {
+    final expectedSession = ApiClient.sessionToken;
+    if (expectedSession == null || expectedSession.isEmpty) return;
     final kakaoIdentity = await _loadKakaoIdentity(prefs);
+    if (ApiClient.sessionToken != expectedSession) return;
     final profileImageUrl = kakaoIdentity.profileImageUrl;
     final kakaoEmail = kakaoIdentity.email;
     if (profileImageUrl.isEmpty && kakaoEmail.isEmpty) return;
@@ -160,6 +163,7 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
         kakaoEmail: kakaoEmail,
       );
     }
+    if (ApiClient.sessionToken != expectedSession) return;
     if (profileImageUrl.isNotEmpty &&
         profile['profileImageUrl']?.toString() != profileImageUrl) {
       final rawCategories = profile['favoriteCategories'];

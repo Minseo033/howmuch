@@ -22,7 +22,14 @@ public class AuthService {
 
     public AuthService(WebClient.Builder webClientBuilder,
                        @Value("${kakao.app-id:}") String expectedKakaoAppId) {
-        this.webClient = webClientBuilder.baseUrl("https://kapi.kakao.com").build();
+        reactor.netty.http.client.HttpClient nettyClient = reactor.netty.http.client.HttpClient.create()
+                .option(io.netty.channel.ChannelOption.CONNECT_TIMEOUT_MILLIS, 5_000)
+                .responseTimeout(Duration.ofSeconds(10));
+        WebClient.Builder configured = webClientBuilder.clientConnector(
+                new org.springframework.http.client.reactive.ReactorClientHttpConnector(nettyClient));
+        this.webClient = (configured != null ? configured : webClientBuilder)
+                .baseUrl("https://kapi.kakao.com")
+                .build();
         this.expectedKakaoAppId = expectedKakaoAppId == null ? "" : expectedKakaoAppId.trim();
         if (this.expectedKakaoAppId.isEmpty()) {
             log.warn("KAKAO_APP_ID가 없어 카카오 토큰의 앱 소속 확인을 건너뜁니다. 운영 환경에는 앱 ID를 설정하세요.");

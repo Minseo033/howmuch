@@ -228,30 +228,38 @@ class _WithdrawalScreenState extends ConsumerState<WithdrawalScreen> {
 
     setState(() => _isWithdrawing = true);
     _withdrawalRequestId ??= _newRequestId();
+    final loginService = ref.read(kakaoLoginServiceProvider);
+    final requestHeaders = {
+      ...ApiClient.jsonHeaders(auth: true),
+      'X-Withdrawal-Request-Id': _withdrawalRequestId!,
+    };
     var status = _WithdrawalStatus.unknown;
+    var sawUnauthorized = false;
     try {
       // Keep the receipt available even when this request revokes the session.
       final response = await http
-          .delete(
-            ApiClient.uri('/api/user'),
-            headers: {
-              ...ApiClient.jsonHeaders(auth: true),
-              'X-Withdrawal-Request-Id': _withdrawalRequestId!,
-            },
-          )
+          .delete(ApiClient.uri('/api/user'), headers: requestHeaders)
           .timeout(withdrawalRequestTimeout);
 
-      if (!mounted) return;
-      status = _readStatus(response);
+      if (response.statusCode == 401) {
+        sawUnauthorized = true;
+      } else {
+        status = _readStatus(response);
+      }
     } catch (_) {
       // A timeout is never proof that withdrawal started.
     }
     if (status == _WithdrawalStatus.unknown) {
       status = await _checkStatusAfterTimeout();
     }
-    if (!mounted) return;
+    if (sawUnauthorized && status == _WithdrawalStatus.notStarted) {
+      await ApiClient.handleResponseStatus(401, requestHeaders: requestHeaders);
+      if (mounted) setState(() => _isWithdrawing = false);
+      return;
+    }
     if (status != _WithdrawalStatus.completed &&
         status != _WithdrawalStatus.pending) {
+      if (!mounted) return;
       setState(() => _isWithdrawing = false);
       messenger.showSnackBar(
         HowmuchSnackBar(
@@ -265,7 +273,6 @@ class _WithdrawalScreenState extends ConsumerState<WithdrawalScreen> {
       return;
     }
 
-    final loginService = ref.read(kakaoLoginServiceProvider);
     // The durable job prevents rejoining until deletion finishes.
     await loginService.unlinkKakaoAfterWithdrawal();
     await loginService.clearLocalSession(unregisterDevice: false);

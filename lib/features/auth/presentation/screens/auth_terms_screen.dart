@@ -39,9 +39,13 @@ class _AuthTermsScreenState extends State<AuthTermsScreen> {
   Future<void> _continueToLogin() async {
     if (!_allAccepted || _isSaving) return;
     setState(() => _isSaving = true);
-    final preferences = await SharedPreferences.getInstance();
-    // Stored on this device only; the server keeps no consent record yet.
-    await preferences.setBool(authTermsAcceptedPreferenceKey, true);
+    try {
+      final preferences = await SharedPreferences.getInstance();
+      // Stored on this device only; the server keeps no consent record yet.
+      await preferences.setBool(authTermsAcceptedPreferenceKey, true);
+    } finally {
+      if (mounted) setState(() => _isSaving = false);
+    }
     if (!mounted) return;
     final onAgreed = widget.onAgreed;
     if (onAgreed != null) {

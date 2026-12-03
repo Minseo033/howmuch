@@ -98,11 +98,17 @@ public class AdminController {
                     "message", "서버에 ADMIN_KEY가 설정되지 않았습니다."
             ));
         }
+        String address = clientAddress(request);
+        String rateLimitKey = "admin-auth:" + address;
+        if (rateLimiter.isLimited(rateLimitKey, maxAdminAuthFailures, 5 * 60_000L)) {
+            return ResponseEntity.status(429).body(Map.of(
+                    "success", false,
+                    "message", "어드민 로그인 시도가 너무 많습니다. 잠시 후 다시 시도해주세요."));
+        }
         String provided = request.getHeader("X-Admin-Key");
         if (provided == null || !constantTimeEquals(provided, adminKey)) {
-            String address = clientAddress(request);
             if (!rateLimiter.tryAcquire(
-                    "admin-auth:" + address,
+                    rateLimitKey,
                     maxAdminAuthFailures,
                     5 * 60_000L)) {
                 return ResponseEntity.status(429).body(Map.of(
@@ -209,8 +215,14 @@ public class AdminController {
         if (denied != null) return denied;
         ResponseEntity<?> invalidId = validateDocumentId(id);
         if (invalidId != null) return invalidId;
+        final Long expectedVersion;
         try {
-            Long expectedVersion = parseOptionalVersion(body == null ? null : body.get("submissionVersion"));
+            expectedVersion = parseOptionalVersion(body == null ? null : body.get("submissionVersion"));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of(
+                    "success", false, "message", e.getMessage()));
+        }
+        try {
             String expectedCreatedAt = body != null && body.get("createdAt") instanceof String s && !s.isBlank()
                     ? s.trim() : null;
             if (expectedVersion == null && expectedCreatedAt == null) {
@@ -258,8 +270,14 @@ public class AdminController {
             return ResponseEntity.badRequest().body(Map.of(
                     "success", false, "message", "반려 사유는 500자 이내로 입력해주세요."));
         }
+        final Long expectedVersion;
         try {
-            Long expectedVersion = parseOptionalVersion(body == null ? null : body.get("submissionVersion"));
+            expectedVersion = parseOptionalVersion(body == null ? null : body.get("submissionVersion"));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of(
+                    "success", false, "message", e.getMessage()));
+        }
+        try {
             String expectedCreatedAt = body != null && body.get("createdAt") instanceof String s && !s.isBlank()
                     ? s.trim() : null;
             if (expectedVersion == null && expectedCreatedAt == null) {

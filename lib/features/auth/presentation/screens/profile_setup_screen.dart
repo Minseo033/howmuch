@@ -164,14 +164,17 @@ class _ProfileSetupScreenState extends ConsumerState<ProfileSetupScreen> {
     LocationPermission permission;
 
     serviceEnabled = await Geolocator.isLocationServiceEnabled();
+    if (!mounted) return;
     if (!serviceEnabled) {
       _showErrorSnackBar('위치 서비스를 활성화해주세요.');
       return;
     }
 
     permission = await Geolocator.checkPermission();
+    if (!mounted) return;
     if (permission == LocationPermission.denied) {
       permission = await Geolocator.requestPermission();
+      if (!mounted) return;
       if (permission == LocationPermission.denied) {
         _showErrorSnackBar('위치 권한이 거부되었습니다.');
         return;
@@ -197,6 +200,7 @@ class _ProfileSetupScreenState extends ConsumerState<ProfileSetupScreen> {
         }),
         headers: ApiClient.authHeaders(),
       ).timeout(ApiClient.defaultTimeout);
+      if (!mounted) return;
 
       if (response.statusCode == 200) {
         final data = ApiClient.decodeJson(response);
@@ -208,7 +212,7 @@ class _ProfileSetupScreenState extends ConsumerState<ProfileSetupScreen> {
       }
     } catch (e) {
       debugPrint("Error getting location: $e");
-      _showErrorSnackBar('위치를 가져오는데 실패했습니다.');
+      if (mounted) _showErrorSnackBar('위치를 가져오는데 실패했습니다.');
     } finally {
       if (mounted) setState(() => _isSearchingLocation = false);
     }

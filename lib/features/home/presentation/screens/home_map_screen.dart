@@ -803,12 +803,16 @@ class _HomeMapScreenState extends State<HomeMapScreen>
     );
   }
 
-  void _renderMarkers(List<Map<String, dynamic>> markerList) {
+  void _renderMarkers(
+    List<Map<String, dynamic>> markerList, {
+    String? precomputedSignature,
+  }) {
     _lastFullCatalogMarkerSource = null;
     _renderedMarkerStoreIds = markerList
         .map((marker) => marker['storeId'] as String)
         .toList(growable: false);
-    _lastRenderedMarkerSignature = _markerListSignature(markerList);
+    _lastRenderedMarkerSignature =
+        precomputedSignature ?? _markerListSignature(markerList);
     final markersJson = jsonEncode(markerList);
     if (kIsWeb) {
       web_helper.addMobileMarkersWeb(_viewId, markersJson);
@@ -2492,11 +2496,12 @@ class _HomeMapScreenState extends State<HomeMapScreen>
     final markerList = markerStores
         .map((store) => _storeMarker(store, selectionFor(store)))
         .toList(growable: false);
-    if (_markerListSignature(markerList) == _lastRenderedMarkerSignature) {
+    final signature = _markerListSignature(markerList);
+    if (signature == _lastRenderedMarkerSignature) {
       _lastFullCatalogMarkerSource = stores;
       return;
     }
-    _renderMarkers(markerList);
+    _renderMarkers(markerList, precomputedSignature: signature);
     _lastFullCatalogMarkerSource = stores;
   }
 
@@ -2866,10 +2871,11 @@ class _HomeMapScreenState extends State<HomeMapScreen>
   @override
   void didUpdateWidget(covariant HomeMapScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.initialSearchResult != widget.initialSearchResult &&
-        widget.initialSearchResult != null) {
+    final pendingSearchResult = widget.initialSearchResult;
+    if (oldWidget.initialSearchResult != pendingSearchResult &&
+        pendingSearchResult != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _applySearchResult(widget.initialSearchResult!);
+        if (mounted) _applySearchResult(pendingSearchResult);
       });
     }
     if (oldWidget.showAiSpotlight != widget.showAiSpotlight) {

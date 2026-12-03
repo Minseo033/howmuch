@@ -302,11 +302,12 @@ public class VisitController {
     }
 
     /**
-     * 예상 절약 금액 미리보기 (GET /api/visits/estimate?storeName=&menu=&price=)
+     * 예상 절약 금액 미리보기 (GET /api/visits/estimate?storeId=&storeName=&menu=&price=)
      * 인증 화면의 "예상 절약 금액" 카드에서 사용. POST와 동일한 룰로 계산해 기준가도 함께 반환.
      */
     @GetMapping("/estimate")
     public ResponseEntity<?> estimateSavedAmount(
+            @RequestParam(required = false) String storeId,
             @RequestParam String storeName,
             @RequestParam(required = false) String menu,
             @RequestParam(defaultValue = "0") long price,
@@ -316,7 +317,8 @@ public class VisitController {
             return ResponseEntity.status(401).body(Map.of(
                     "success", false, "message", "인증 정보가 유효하지 않습니다."));
         }
-        if (storeName == null || storeName.isBlank() || storeName.length() > 100
+        if ((storeId != null && storeId.length() > 200)
+                || storeName == null || storeName.isBlank() || storeName.length() > 100
                 || (menu != null && menu.length() > 100)
                 || price < 0 || price > 10_000_000L) {
             return ResponseEntity.badRequest().body(Map.of(
@@ -326,8 +328,8 @@ public class VisitController {
         if (price == 0) return ResponseEntity.ok(Map.of("referencePriceAvailable", false,
                 "referencePrice", 0, "savedAmount", 0, "matchedByMenu", false,
                 "source", "UNAVAILABLE", "sourceLabel", "무료 이용은 절약액을 합산하지 않아요", "basisDate", "", "sampleSize", 0));
-        String industry = firebaseService.findIndustryByStoreName(storeName);
-        String effectiveMenu = firebaseService.resolveMenuForSavings(null, storeName, menu, price, null);
+        String industry = firebaseService.findIndustryForStore(storeId, storeName);
+        String effectiveMenu = firebaseService.resolveMenuForSavings(storeId, storeName, menu, price, null);
         if (menu != null && !menu.isBlank() && (effectiveMenu == null || effectiveMenu.isBlank())) {
             return ResponseEntity.ok(Map.of(
                     "referencePriceAvailable", false,
@@ -341,7 +343,7 @@ public class VisitController {
             ));
         }
         Optional<ReferencePrices.Estimate> estimate = firebaseService.estimateReferencePrice(
-                effectiveMenu, industry, firebaseService.findAddressByStoreName(storeName));
+                effectiveMenu, industry, firebaseService.findAddressForStore(storeId, storeName));
         if (estimate.isEmpty()) {
             return ResponseEntity.ok(Map.of(
                     "referencePriceAvailable", false,
@@ -365,6 +367,14 @@ public class VisitController {
                 "basisDate", value.basisDate(),
                 "sampleSize", value.sampleSize()
         ));
+    }
+
+    ResponseEntity<?> estimateSavedAmount(
+            String storeName,
+            String menu,
+            long price,
+            HttpServletRequest httpRequest) {
+        return estimateSavedAmount(null, storeName, menu, price, httpRequest);
     }
 
     /**

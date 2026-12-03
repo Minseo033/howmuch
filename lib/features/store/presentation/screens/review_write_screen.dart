@@ -57,6 +57,7 @@ class _ReviewWriteScreenState extends ConsumerState<ReviewWriteScreen> {
     if (_selectedImages.length >= 3) return;
     try {
       final List<XFile> images = await _picker.pickMultiImage(imageQuality: 70);
+      if (!mounted) return;
       if (images.isNotEmpty) {
         setState(() {
           _selectedImages.addAll(images.take(3 - _selectedImages.length));
